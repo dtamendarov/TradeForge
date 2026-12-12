@@ -1,0 +1,31 @@
+x-app: &app
+  build:
+    context: .
+    dockerfile: infrastructure/Dockerfile
+
+services:
+  backend:
+    <<: *app
+    environment:
+      BROKER_ADAPTER: ${BROKER_ADAPTER-mock}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      BUILD_ID: ${BUILD_ID:-local}
+    command: ["sh", "-c", 'exec uvicorn apps.backend.main:create_app --factory --host 0.0.0.0 --port 8000 --log-level "$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+  frontend:
+    <<: *app
+    depends_on:
+      backend:
+        condition: service_started
+    environment:
+      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    command: ["sh", "-c", 'exec streamlit run apps/frontend/main.py --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false --logger.level="$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
+    ports:
+      - "127.0.0.1:8501:8501"

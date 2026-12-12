@@ -10,6 +10,15 @@ _DEMO = Instrument(
 )
 
 
+_SECOND = Instrument(
+    instrument_id=InstrumentId("demo-equity-02"),
+    ticker="DEMO2",
+    name="Вторая учебная компания",
+    currency="RUB",
+    lot_size=1,
+)
+
+
 class MockAdapter(BrokerAdapter):
     name = "mock"
 
@@ -17,6 +26,7 @@ class MockAdapter(BrokerAdapter):
         return True
 
     def get_instrument(self, instrument_id: InstrumentId) -> Instrument:
-        if instrument_id != _DEMO.instrument_id:
-            raise InstrumentNotFound
-        return _DEMO
+        for instrument in (_DEMO, _SECOND):
+            if instrument.instrument_id == instrument_id:
+                return instrument
+        raise InstrumentNotFound

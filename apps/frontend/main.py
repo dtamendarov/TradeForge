@@ -14,8 +14,10 @@ st.caption(
 
 status = st.empty()
 st.button("Повторить подключение")
-identifier = st.text_input("Идентификатор инструмента", "demo-equity-01").strip()
-fetch = st.button("Получить инструмент", type="primary")
+section = st.radio("Раздел", ["Инструмент", "Поручения"], horizontal=True)
+if section == "Инструмент":
+    identifier = st.text_input("Идентификатор инструмента", "demo-equity-01").strip()
+    fetch = st.button("Получить инструмент", type="primary")
 result = st.empty()
 
 
@@ -44,7 +46,11 @@ try:
             status.warning(f"Backend подключён, источник данных недоступен. {details}")
         else:
             status.success(f"Backend подключён · {details}")
-            if fetch:
+            if section == "Поручения":
+                from mandates import render
+
+                render(client)
+            elif fetch:
                 show_instrument(client)
 except httpx.RequestError:
     status.error("Нет связи с Backend. Повторите подключение.")

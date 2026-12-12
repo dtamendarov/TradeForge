@@ -11,6 +11,7 @@ def test_live_ui(monkeypatch):
     url = os.environ["BACKEND_URL"]
     expected = httpx.get(url + "/api/v1/instruments/demo-equity-01", timeout=3).json()
     page = AppTest.from_file("../apps/frontend/main.py", default_timeout=15).run()
+    assert page.title[0].value == "TradeForge"
     assert "Учебный режим" in page.info[0].value
     assert "mock" in page.success[0].value
     assert page.text_input[0].value == "demo-equity-01"

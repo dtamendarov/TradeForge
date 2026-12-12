@@ -1,4 +1,4 @@
-# AI Broker · этап 1
+# TradeForge · этап 1
 
 Учебный режим. Сборка использует только синтетические данные Mock.
 Токены, брокерский счёт и ключ LLM не требуются. Генерация и выполнение кода,
@@ -56,3 +56,7 @@ BACKEND_URL=http://127.0.0.1:8000 uv run --no-sync pytest -q
 Без BACKEND_URL пропускается только тест страницы с живым API.
 GitHub Actions запускает проверки для push и pull request без секретов.
 [Архитектура и подключение адаптера](docs/architecture.md).
+
+## Лицензия
+
+[MIT](LICENSE) © 2026 Dmitri Tamendarov.

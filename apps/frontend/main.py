@@ -4,8 +4,8 @@ from urllib.parse import quote
 import httpx
 import streamlit as st
 
-st.set_page_config(page_title="AI Broker")
-st.title("AI Broker")
+st.set_page_config(page_title="TradeForge")
+st.title("TradeForge")
 st.info("Учебный режим. Эта сборка использует только учебные данные.")
 st.caption(
     "Сгенерированные алгоритмы могут содержать ошибки. Проверяйте их до запуска. "

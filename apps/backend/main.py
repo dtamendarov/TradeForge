@@ -22,6 +22,6 @@ def create_app(adapter: BrokerAdapter | None = None) -> FastAPI:
 
     with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
-    app = FastAPI(title="AI Broker", version=version)
+    app = FastAPI(title="TradeForge", version=version)
     register_routes(app, TradingSDK(adapter), adapter.name, adapter.is_ready)
     return app

@@ -56,6 +56,7 @@ def test_default(monkeypatch):
     result = client.get(PATH + DEMO["instrument_id"])
     assert result.status_code == 200
     assert result.json() == DEMO
+    assert client.get("/openapi.json").json()["info"]["title"] == "TradeForge"
     responses = client.get("/openapi.json").json()["paths"][PATH + "{instrument_id}"]["get"][
         "responses"
     ]

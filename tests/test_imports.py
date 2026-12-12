@@ -7,14 +7,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 BROKERS = ("adapters", "tinkoff", "t_tech")
 RULES = {
-    "apps/frontend": ("apps.backend", "backend", "packages", "task_engine", *BROKERS),
+    "apps/frontend": ("apps.backend", "backend", "packages", "mandate_engine", *BROKERS),
     "apps/backend": ("apps.frontend", *BROKERS),
     "packages": ("apps", "fastapi", "streamlit", *BROKERS),
     "packages/domain": (
         "packages.trading_sdk",
         "packages.agent",
-        "packages.task_engine",
-        "packages.task_runtime",
+        "packages.mandate_engine",
+        "packages.mandate_runtime",
     ),
     "adapters": ("apps", "fastapi", "streamlit"),
 }

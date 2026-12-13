@@ -6,6 +6,9 @@ const esc = (x) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 const paths = {
+  expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7",
+  chat: "M21 11a9 8 0 0 1-12 8l-6 2 2-5A9 8 0 1 1 21 11Z",
+  link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 1 0-7-7l-2 2M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 1 0 7 7l2-2",
   plus: "M12 4v16M4 12h16",
   down: "M6 9l6 6 6-6",
   right: "M9 6l6 6-6 6",
@@ -238,7 +241,7 @@ function field(p, b, read) {
   }
   return `<div class="entry"><input ${attr} inputmode="decimal" value="${esc(x)}"><span>${esc(p.unit)}</span></div>`;
 }
-function parameters(s, c, table = false) {
+function parameters(s, c) {
   const { m, v, b, base } = c,
     read = !editable(v);
   let count = 0;
@@ -254,14 +257,12 @@ function parameters(s, c, table = false) {
       ]
         .filter(Boolean)
         .join(" ");
-      return `<div class="parameter ${changed ? "changed" : ""}"><div class="paramname">${esc(p.name)}${p.required ? " *" : ""}<small>${esc(limit + (limit ? " " + p.unit : ""))}</small></div>
- ${base && (changed || table) ? `<span class="before"><span>Было </span>${esc(show(p, before))}</span>` : ""}
- <div class="after">${table ? "<span>Стало</span>" : ""}${field(p, b, read)}<small class="error">${esc(b.errors[p.key] || v.issues[p.key])}</small></div></div>`;
+      return `<div class="parameter ${c.t.marked?.includes(p.key) ? "targeted" : ""} ${changed ? "changed" : ""}"><div class="paramname">${esc(p.name)}${p.required ? " *" : ""}<small>${esc(limit + (limit ? " " + p.unit : ""))}</small></div>
+ ${base ? `<span class="before"><span>Было </span>${esc(show(p, before))}</span>` : ""}
+ <div class="after">${base ? "<span>Стало</span>" : ""}${field(p, b, read)}<small class="error">${esc(b.errors[p.key] || v.issues[p.key])}</small></div></div>`;
     })
     .join("");
-  const header = table
-    ? `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`
-    : "";
+  const header = `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`;
   return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
  ${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;

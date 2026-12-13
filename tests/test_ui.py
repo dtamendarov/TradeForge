@@ -106,7 +106,7 @@ def test_stale(page):
     step = page.get_by_label("Шаг покупки", exact=True)
     step.fill("0,33")
     click(page, "Свернуть")
-    click(page, "Показать панель")
+    click(page, "Открыть чат")
     expect(step).to_have_value("0,33")
     httpx.patch(
         url, json={"revision": card["revision"], "description": "Вторая вкладка"}
@@ -154,7 +154,6 @@ def test_connectivity():
 
 
 def demo(page):
-    click(page, "С агентом")
     expect(page.locator("#chat")).to_contain_text("Агент не подключён")
     click(page, "Настройки")
     page.locator("dialog [name=demo]").check()
@@ -185,6 +184,10 @@ def test_agent(page):
     send(page)
     click(page, "Отклонить")
     assert httpx.get(url).json() == before
+    page.locator("[name=message]").fill("Измени логику")
+    page.locator("[name=message]").press("Enter")
+    expect(page.locator("#chat")).to_contain_text("Создать отдельное поручение")
+    assert httpx.get(url).json() == before
     send(page)
     click(page, "Применить к черновику")
     expect(page.locator("#chat")).to_contain_text("Изменения сохранены в v3")
@@ -193,6 +196,7 @@ def test_agent(page):
         len(result["versions"]) == 3 and result["active_version_id"] == before["active_version_id"]
     )
     assert result["versions"][-1]["parameters"] == {"step": "0.3", "stop": "1"}
+    page.locator("article.assistant").last.get_by_text("Открыть в студии").click()
     expect(page.locator(".parameter.changed")).to_have_count(1)
     step = page.locator("[data-field=step]")
     step.fill("0,5")
@@ -211,9 +215,9 @@ def test_agent(page):
 def test_shared_buffer(page):
     m = create(page)
     step = page.locator("[data-field=step]")
-    step.fill("0,30")
+    step.fill("0,8")
     demo(page)
-    expect(step).to_have_value("0,30")
+    expect(step).to_have_value("0,8")
     box = page.locator("[name=message]")
     box.fill("Первый")
     box.press("Shift+Enter")
@@ -221,9 +225,11 @@ def test_shared_buffer(page):
     page.wait_for_timeout(6600)
     expect(box).to_be_focused()
     expect(box).to_have_value("Первый\ntest")
+    click(page, "Развернуть в Агенте")
+    expect(page.locator(".editor,.bottom,#nodes")).to_have_count(0)
+    expect(box).to_have_value("Первый\ntest")
     click(page, "Студия")
-    expect(step).to_have_value("0,30")
-    click(page, "С агентом")
+    expect(step).to_have_value("0,8")
     expect(box).to_have_value("Первый\ntest")
     assert httpx.get(API + "/api/v1/mandates/" + m["id"]).json() == m
 
@@ -236,15 +242,19 @@ def test_context(page):
     page.locator(".tab", has_text=m["id"][:4]).locator("button").first.click()
     expect(page.locator(".identity")).to_contain_text(m["name"])
     page.wait_for_timeout(850)
-    expect(page.locator("#chat .proposal")).to_have_count(0)
+    expect(page.locator("#chat .deltas")).to_have_count(0)
     page.locator(".tab", has_text=other["id"][:4]).locator("button").first.click()
-    expect(page.locator("#chat .proposal")).to_have_count(1)
+    expect(page.locator("#chat .deltas")).to_have_count(1)
     url = API + "/api/v1/mandates/" + other["id"]
+    page.locator("[name=message]").fill("Следующий вопрос")
     httpx.patch(
         url, json={"revision": other["revision"], "description": "Правка"}
     ).raise_for_status()
     click(page, "Обновить")
     expect(page.locator("#chat")).to_contain_text("Сравните предложение заново")
+    expect(page.locator("[name=message]")).to_have_value("Следующий вопрос")
+    page.get_by_text("Сравнить с сервером").click()
+    expect(page.locator("#chat .compare")).to_contain_text("Стало 0,3%")
     expect(page.locator(".apply")).to_have_count(0)
 
 
@@ -286,10 +296,11 @@ def test_retry_existing_candidate(page):
       const host=document.createElement("section")
       document.body.replaceChildren(host)
       const parentElement=host.attachShadow({mode:"open"})
-      const card={...template,id:"m",account_id:"a",ticker:"DEMO",revision:1,active_version_id:"v2",
+      const card={...template,id:"m",account_id:"a",ticker:"SBER",revision:1,active_version_id:"v2",
         versions:[{version:2,id:"v2",status:"RUNNING",parameters:{step:"0.5",stop:"1"},issues:{}}]}
       const calls=[]
       window.calls=calls
+      window.card=card
       function deliver(command={},reply){
         const data={id:command.id,online:true,accounts:["a"],instruments:[],cards:[structuredClone(card)],
           version:{version:"test"},health:{adapter:"mock"},mid:"m",events:[],template,reply}
@@ -314,9 +325,132 @@ def test_retry_existing_candidate(page):
     )
     demo(sandbox)
     send(sandbox)
+    click(sandbox, "Отклонить")
+    assert sandbox.evaluate("window.calls") == []
+    send(sandbox)
     click(sandbox, "Применить к черновику")
-    expect(sandbox.locator(".headline")).to_contain_text("v3 · Черновик")
+    expect(sandbox.locator("#chat")).to_contain_text("v3")
     click(sandbox, "Повторить сохранение")
-    expect(sandbox.locator(".receipt")).to_contain_text("сохранены в v3")
+    expect(sandbox.locator(".receipt").last).to_contain_text("сохранены в v3")
     assert sandbox.evaluate("window.calls") == [["versions", "v2"], ["save", "v3"], ["save", "v3"]]
+    assert sandbox.evaluate("window.card.active_version_id") == "v2"
+    assert sandbox.evaluate("window.card.versions.map(v=>v.parameters)") == [
+        {"step": "0.5", "stop": "1"},
+        {"step": "0.3", "stop": "1"},
+    ]
     sandbox.close()
+
+
+def test_account_reply(page):
+    demo(page)
+    click(page, "Агент")
+    click(page, "Новый диалог")
+    account = page.locator("[name=account]")
+    origin = account.input_value()
+    box = page.locator("[name=message]")
+    box.fill("Показать мои поручения")
+    box.press("Enter")
+    account.select_option("demo-account-02" if origin == "demo-account-01" else "demo-account-01")
+    click(page, "Новый диалог")
+    box.fill("Другой счёт")
+    page.wait_for_timeout(900)
+    expect(page.locator("#chat article")).to_have_count(0)
+    account.select_option(origin)
+    expect(page.locator("#chat article.assistant")).to_have_count(1)
+    expect(box).to_have_value("")
+    page.reload()
+    expect(page.locator(".layout .on")).to_have_text("Агент")
+    expect(page.locator("#chat article")).to_have_count(0)
+
+
+def test_agent_project(page):
+    demo(page)
+    click(page, "Агент")
+    click(page, "Новый диалог")
+    expect(page.locator(".editor,.bottom,#nodes,.thread")).to_have_count(0)
+    box = page.locator("[name=message]")
+    click(page, "Создать поручение по шаблону")
+    expect(box).to_have_value("Создать поручение по шаблону")
+    url = API + "/api/v1/mandates"
+    before = httpx.get(url).json()
+    box.press("Enter")
+    click(page, "Студия")
+    click(page, "Агент")
+    click(page, "Обновить")
+    page.locator(".thread").first.click()
+    expect(page.locator("article.user")).to_have_count(1)
+    click(page, "Изменить")
+    name = "Проект " + uuid4().hex[:8]
+    page.locator("dialog [name=name]").fill(name)
+    page.locator("dialog [data-field=step]").fill("")
+    click(page, "Готово")
+    click(page, "Сохранить черновик")
+    page.locator("dialog [data-field=step]").fill("0,5")
+    click(page, "Готово")
+    assert httpx.get(url).json() == before
+    page.locator("[data-act=save-project]").evaluate("el=>{el.click();el.click()}")
+    expect(page.locator(".receipt")).to_contain_text(name)
+    expect(page.locator(".layout .on")).to_have_text("Агент")
+    cards = httpx.get(url).json()
+    assert len(cards) == len(before) + 1
+    m = next(x for x in cards if x["name"] == name)
+    assert [v["status"] for v in m["versions"]] == ["DRAFT"]
+    click(page, "Открыть в студии")
+    expect(page.locator(".identity")).to_contain_text(name)
+    expect(page.locator(".receipt")).to_contain_text(name)
+    send(page)
+    click(page, "Применить к черновику")
+    expect(page.locator(".receipt").last).to_contain_text("сохранены в v1")
+    click(page, "Агент")
+    expect(page.locator(".apply")).to_have_count(0)
+    versions = httpx.get(url + "/" + m["id"]).json()["versions"]
+    assert len(versions) == 1 and versions[0]["parameters"]["step"] == "0.3"
+    box.fill("Уточни состояние")
+    box.press("Enter")
+    expect(page.locator("article.assistant").last).to_contain_text("Обновлено")
+    page.locator("#chat [data-act=update-state]").click()
+    click(page, "Новый диалог")
+    click(page, "Выбрать контекст")
+    page.locator("dialog [name=lookup]").fill(name)
+    page.locator("dialog section button").click()
+    expect(page.locator(".scope")).to_contain_text(name)
+    click(page, "Объяснить параметры версии")
+    box.press("Enter")
+    expect(page.locator("#chat")).to_contain_text("Отступ стопа")
+    expect(page.locator(".thread")).to_have_count(2)
+    click(page, "Выбрать контекст")
+    click(page, "Убрать из контекста")
+    expect(page.locator(".scope")).to_contain_text("Общий чат")
+    expect(page.locator(".source").first).to_contain_text(name)
+
+
+def test_layout(page):
+    create(page)
+    expect(page.locator("[name=message]")).to_be_disabled()
+    demo(page)
+    main = page.locator("#studio main")
+    split = page.locator("#split")
+    width = main.bounding_box()["width"]
+    split.press("ArrowRight")
+    assert main.bounding_box()["width"] > width
+    click(page, "Свернуть")
+    assert main.bounding_box()["width"] > width + 200
+    expect(page.locator(".show-chat")).to_be_focused()
+    click(page, "Открыть чат")
+    assert main.bounding_box()["width"] == width + 20
+    send(page)
+    expect(page.locator(".deltas")).to_have_count(1)
+    for w, h in [(1440, 900), (1280, 720), (1024, 768), (390, 844)]:
+        page.set_viewport_size({"width": w, "height": h})
+        for q in ["[data-field=step]", "[data-field=stop]", ".commands .primary"]:
+            expect(page.locator(q)).to_be_in_viewport(ratio=1)
+        if w < 900:
+            click(page, "Открыть чат")
+        expect(page.locator("[name=message]")).to_be_in_viewport(ratio=1)
+        click(page, "Развернуть в Агенте")
+        expect(page.locator("[name=message]")).to_be_in_viewport(ratio=1)
+        assert page.locator(".workspace").evaluate("el=>el.scrollWidth<=el.clientWidth")
+        click(page, "Подробнее")
+        click(page, "Закрыть сравнение")
+        expect(page.locator("[data-act=detail]")).to_be_focused()
+        click(page, "Студия")

@@ -1,39 +1,3 @@
-// Fixed local response. The message text never becomes an executable command.
-function demoAnswer(message, m, v) {
-  const source = active(m);
-  const reply = {
-    ...message,
-    id: crypto.randomUUID(),
-    requestId: message.id,
-    at: Date.now(),
-    role: "assistant",
-    changes: [],
-  };
-  if (/логику|алгоритм|код|услови|добавь/i.test(message.text)) {
-    return { ...reply, text: "Изменение логики требует отдельного поручения.", copy: true };
-  }
-  if (
-    !/^уменьши шаг покупки до 0[.,]3%[.]? стоп оставь прежним[.]?$/i.test(message.text) ||
-    v.parameters.step == null
-  ) {
-    return {
-      ...reply,
-      text: "Демо-агент поддерживает пример «Уменьши шаг покупки до 0,3%. Стоп оставь прежним».",
-    };
-  }
-  return {
-    ...reply,
-    text: "Предлагаю изменить шаг покупки.",
-    note:
-      (v.parameters.stop != null
-        ? "Стоп остаётся " + inputValue({ type: "percent" }, v.parameters.stop) + "%. "
-        : "") +
-      (source
-        ? "Версия v" + source.version + " продолжает работать."
-        : "Проверка и запуск выполняются отдельно."),
-    changes: [{ key: "step", previous: v.parameters.step, next: "0.3" }],
-  };
-}
 function compareDecimal(a, b) {
   const [x, y] = [a, b].map((n) => String(n).split("."));
   const digits = Math.max(x[1]?.length || 0, y[1]?.length || 0);
@@ -68,49 +32,280 @@ function validateProposal(reply, m) {
   }
   return "";
 }
-function chatFor(s, mid) {
-  if (!s.chats.has(mid)) s.chats.set(mid, { messages: [], input: "", waiting: false });
-  return s.chats.get(mid);
+
+const examples = [
+  "Показать мои поручения",
+  "Создать поручение по шаблону",
+  "Объяснить параметры версии",
+];
+const exampleChange = "Уменьши шаг покупки до 0,3%. Стоп оставь прежним";
+const versionLabel = (v) => `v${v.version} · ${statuses[v.status]}`;
+const contextLabel = (m, v) =>
+  m && v ? `${m.ticker} · ${m.name} · ${versionLabel(v)}` : "Общий чат по счёту";
+const firstLine = (chat) => chat.messages[0]?.text.split("\n")[0] || "Новый диалог";
+const accountCards = (s, account) => s.cards.filter((x) => x.account_id === account);
+const openButton = (m, v) =>
+  btn("open-result", "Открыть в студии", "box", `data-mid="${m.id}" data-vid="${v.id}"`);
+function project(s, account) {
+  const template = s.settings.template;
+  return {
+    name: template.name,
+    description: template.description,
+    account_id: account,
+    instrument_id: s.settings.instruments[0],
+    fields: Object.fromEntries(template.parameter_schema.map((p) => [p.key, inputValue(p, p.default)])),
+    errors: {},
+  };
 }
-function conversation(s, c) {
-  const { m, v } = c;
-  const title = s.demo ? "Демо-агент" : "Агент";
-  const heading = `<div class="row heading">${ib("side", "back", "Назад", "mobile-only")}<h2>${title}</h2><i></i>${m ? `<span class="chatContext">${esc(m.ticker)} · v${v.version}</span>` : ""}${ib("side", "panel", "Свернуть", "desktop")}</div>`;
-  if (!m) return heading + '<p class="pad muted">Откройте поручение для обсуждения.</p>';
-  const chat = chatFor(s, m.id);
-  const history = chat.messages
-    .map((msg) => {
-      const reason = msg.changes?.length && !msg.done && !msg.applying ? validateProposal(msg, m) : "";
-      const changes = (msg.changes || [])
-        .map((change) => {
-          const p = m.parameter_schema.find((x) => x.key === change.key);
-          return p
-            ? `<div class="proposal"><strong>${esc(p.name)}</strong> ${esc(show(p, change.previous))} → ${esc(show(p, change.next))}</div>`
-            : "";
-        })
-        .join("");
-      return `<article data-id="${msg.id}" class="${msg.role}">
-  <div class="bubble">${esc(msg.text)}${changes}<small>v${msg.number} · ${time(s, msg.at).slice(0, 5)}</small></div>
-  ${msg.note ? `<p class="muted">${esc(msg.note)}</p>` : ""}
-  ${msg.copy ? btn("chat-copy", "Создать копию", "box write") : ""}
-  ${
-    msg.done
-      ? `<p class="receipt">${esc(msg.done)}</p>`
-      : reason
-        ? `<p class="error">${esc(reason)}</p>`
-        : changes && s.demo
-          ? `<div class="row wrap">${btn("apply", msg.target ? "Повторить сохранение" : "Применить к черновику", "box apply write", msg.applying ? "data-busy disabled" : "")}${btn("reject", "Отклонить", "", msg.applying ? "data-busy disabled" : "")}</div>`
-          : ""
+function snapshot(s, m, v) {
+  return {
+    status: v.status,
+    at: s.last,
+    events: (s.events[m.id] || [])
+      .filter((e) => e.version_id === v.id)
+      .slice(-4)
+      .reverse(),
+  };
+}
+function demoAnswer(s, message, m, v) {
+  const text = message.text;
+  const reply = {
+    ...message,
+    id: crypto.randomUUID(),
+    requestId: message.id,
+    at: Date.now(),
+    role: "assistant",
+    changes: [],
+    text: "",
+  };
+  if (!s.online) return { ...reply, text: "Нет связи с сервером. Обновите данные и повторите запрос." };
+  if (/показать мои поручения|список поручений|мои поручения/i.test(text)) {
+    const list = accountCards(s, message.account).map((x) => ({
+      id: x.id,
+      name: x.name,
+      ticker: x.ticker,
+      versions: x.versions.map((a) => ({ id: a.id, status: a.status, version: a.version })),
+      preferred: preferred(x).id,
+    }));
+    return {
+      ...reply,
+      list,
+      text: list.length
+        ? "Поручения на счёте «" + accountName(message.account) + "»"
+        : "Поручений пока нет.",
+    };
   }
-  </article>`;
-    })
+  if (/созда(ть|й).*поруч|созда(ть|й).*demo|наращивание позиции/i.test(text))
+    return { ...reply, text: "Проект поручения", project: project(s, message.account) };
+  if (!m || !v) return { ...reply, choose: true, text: "Выберите поручение и версию для обсуждения." };
+  if (/логику|алгоритм|код|услови|добавь/i.test(text))
+    return {
+      ...reply,
+      text: "Для изменения логики создайте отдельное поручение по шаблону. Исходный код останется прежним.",
+      offer: true,
+    };
+  const actual = linked(s, message);
+  if (!actual.v) return { ...reply, text: "Версия больше недоступна. Обновите контекст." };
+  if (/состояни|статус|событи/i.test(text))
+    return { ...reply, text: "Состояние версии", snapshot: snapshot(s, actual.m, actual.v) };
+  if (/объясни|параметры версии/i.test(text))
+    return {
+      ...reply,
+      text: "Параметры версии",
+      explanation: m.parameter_schema.map((p) => ({
+        name: p.name,
+        value: show(p, v.parameters[p.key]),
+        description:
+          p.key === "step"
+            ? "Рост цены от последней покупки до следующего уровня."
+            : p.key === "stop"
+              ? "Отступ от максимума цены закрытия."
+              : p.required
+                ? "Обязательное значение"
+                : "Необязательное значение",
+      })),
+    };
+  if (
+    /^уменьши шаг покупки до 0[.,]3%[.]? стоп оставь прежним[.]?$/i.test(text) &&
+    v.parameters.step != null
+  ) {
+    const running = active(m);
+    return {
+      ...reply,
+      text: "Предлагаю изменить шаг покупки.",
+      schema: m.parameter_schema,
+      previous: v.parameters,
+      changes: [{ key: "step", previous: v.parameters.step, next: "0.3" }],
+      note:
+        (v.parameters.stop != null
+          ? "Стоп остаётся " + inputValue({ type: "percent" }, v.parameters.stop) + "%. "
+          : "") +
+        (running
+          ? "Версия v" + running.version + " продолжает работать."
+          : "Проверка и запуск выполняются отдельно."),
+    };
+  }
+  return {
+    ...reply,
+    text: "В демо-режиме доступны список, создание по шаблону, параметры, состояние и пример изменения шага. Команды исполнения доступны в Студии.",
+    help: true,
+  };
+}
+function historyPanel(s, chat) {
+  const threads = s.dialogs
+    .history()
+    .filter((x) => firstLine(x).toLowerCase().includes(s.chatSearch.toLowerCase()));
+  return `<nav class="dialog-nav nav">
+ <div class="row heading">${btn("new-chat", icon("plus") + "Новый диалог", "primary")}${ib("tree", "close", "Закрыть историю", "small-screen")}</div>
+ <div class="search">${icon("search")}<input aria-label="Поиск диалогов" placeholder="Поиск диалогов" name="chatSearch" value="${esc(s.chatSearch)}"></div>
+ <div class="scroll" id="threads"><h4>История диалогов</h4>
+ ${
+   threads
+     .map((x) => {
+       const { m } = linked(s, x);
+       return btn(
+         "thread",
+         icon("chat") +
+           `<span>${esc(firstLine(x))}<small>${m ? esc(m.ticker + " · " + m.name) : "По счёту"}</small></span>`,
+         "thread " + (chat.id === x.id ? "chosen" : ""),
+         `data-id="${x.id}" title="${esc(firstLine(x))}"`,
+       );
+     })
+     .join("") ||
+   `<p class="muted pad">${s.chatSearch ? "Ничего не найдено" : "Здесь появятся ваши диалоги"}</p>`
+ }</div>
+ <div class="navfoot">${btn("tools", icon("tools") + "Инструменты")}${btn("settings", icon("settings") + "Настройки")}</div></nav>`;
+}
+function comparisonTable(msg, expanded = false) {
+  const changed = new Map(msg.changes.map((x) => [x.key, x]));
+  const rows = msg.schema.filter((p) => expanded || changed.has(p.key));
+  return `<div class="deltas"><div class="deltaHead"><span>Параметр</span><span>Было</span><span>Стало</span></div>
+ ${rows
+   .map((p) => {
+     const x = changed.get(p.key);
+     return `<div class="${x ? "changed" : ""}"><span>${esc(p.name)}<small class="error">${esc(msg.issues?.[p.key])}</small></span><code><small>Было</small>${esc(show(p, msg.previous[p.key]))}</code><code><small>Стало</small>${esc(show(p, x ? x.next : msg.previous[p.key]))}</code></div>`;
+   })
+   .join("")}</div>`;
+}
+function resultBody(s, msg) {
+  const { m, v } = linked(s, msg);
+  const enabled = s.demo && !msg.busy && !msg.done;
+  const open = m && v ? openButton(m, v) : "";
+  const actions = (html) => `<div class="row wrap result-actions">${html}</div>`;
+  const reject = btn("reject", "Отклонить", "secondary");
+  const suggest = btn("suggest", "Создать поручение по шаблону", "box");
+  let html = "";
+  if (msg.list) {
+    html =
+      msg.list
+        .map(
+          (item) => `<div class="list-item"><strong>${esc(item.ticker)} · ${esc(item.name)}</strong>
+   <div class="row wrap">${item.versions.map((x) => tag(x, x.id === item.preferred)).join("")}</div>
+   ${actions(btn("discuss", "Обсудить", "box", `data-mid="${item.id}" data-vid="${item.preferred}"`) + openButton(item, { id: item.preferred }))}</div>`,
+        )
+        .join("") || suggest;
+  } else if (msg.project) {
+    const x = msg.project;
+    html =
+      `<h3>${esc(x.name)}</h3><small>Шаблон · ${esc(s.settings.template.name)}</small><p>${esc(x.description)}</p>` +
+      facts(
+        { account: accountName(x.account_id), instrument: x.instrument_id },
+        { account: "Счёт", instrument: "Инструмент" },
+      ) +
+      s.settings.template.parameter_schema
+        .map(
+          (p) =>
+            `<div class="row fact"><span>${esc(p.name)}${p.required ? " *" : ""}</span><i></i><code>${esc(show(p, parse(p, x.fields[p.key])))}</code></div>`,
+        )
+        .join("") +
+      (enabled
+        ? actions(
+            (msg.uncertain ? "" : btn("edit-project", "Изменить", "box")) +
+              btn("save-project", "Сохранить черновик", "apply box write") +
+              reject,
+          )
+        : "");
+  } else if (msg.changes.length) {
+    const problem = !msg.done && m && !msg.busy ? validateProposal(msg, m) : "";
+    html =
+      comparisonTable(msg) +
+      `<p class="muted">${esc(msg.note)}</p>` +
+      (problem
+        ? `<p class="error">${esc(problem)}</p>` +
+          (v
+            ? `<details><summary>Сравнить с сервером</summary>${comparison(m, v, { parameters: { ...msg.previous, ...Object.fromEntries(msg.changes.map((x) => [x.key, x.next])) } })}</details>`
+            : "")
+        : "") +
+      actions(
+        (enabled && !problem && m
+          ? btn(
+              "apply",
+              msg.target ? "Повторить сохранение" : "Применить к черновику",
+              "box apply write",
+            ) + reject
+          : "") +
+          (s.agent ? btn("detail", "Подробнее", "box") : "") +
+          (!msg.saved ? open : ""),
+      );
+  } else if (msg.snapshot) {
+    const snap = msg.snapshot;
+    html =
+      `<p>${statuses[snap.status]} · Обновлено ${time(s, snap.at, true)}</p>` +
+      snap.events
+        .map(
+          (e) =>
+            `<div class="fact">${time(s, e.timestamp)} · ${esc(operations[e.operation] || e.operation)} · ${esc(statuses[e.after] || e.result)}</div>`,
+        )
+        .join("") +
+      actions(btn("update-state", "Обновить", "box") + open);
+  } else if (msg.explanation) {
+    html =
+      msg.explanation
+        .map((p) => `<p><b>${esc(p.name)} · ${esc(p.value)}</b><br>${esc(p.description)}</p>`)
+        .join("") + actions(btn("example", "Изменить шаг", "box") + open);
+  } else if (msg.choose) html = btn("context", "Выбрать поручение и версию", "box");
+  else if (msg.offer) html = btn("suggest", "Создать отдельное поручение", "box");
+  else if (msg.help) html = btn("example", "Пример изменения шага", "box");
+  if (msg.error) html += `<p class="error">${esc(msg.error)}</p>`;
+  if (msg.done) html += `<p class="receipt">${esc(msg.done)}</p>`;
+  if (msg.saved) html += actions(openButton({ id: msg.saved.mid }, { id: msg.saved.vid }));
+  return html;
+}
+function conversation(s, chat) {
+  const { m, v } = linked(s, chat);
+  const label = contextLabel(m, v);
+  const status = s.demo ? "Демо-агент" : "Агент не подключён";
+  const header = s.agent
+    ? `<div class="conversation-heading row"><div><h2 title="${esc(firstLine(chat))}">${esc(firstLine(chat))}</h2><small>${esc(label)}</small></div><i></i><span class="availability">${status}</span></div>`
+    : `<div class="row heading">${ib("side", "back", "Назад к редактору", "mobile-only")}<h2>Агент</h2><i></i>${ib("new-chat", "plus", "Новый диалог", "box")}${ib("expand-agent", "expand", "Развернуть в Агенте", "box")}${ib("side", "panel", "Свернуть", "desktop box")}</div>
+ <div class="chatAccount">${status} · ${esc(accountName(s.account))}</div>`;
+  const history = chat.messages
+    .map(
+      (msg) => `<article data-id="${msg.id}" class="${msg.role}">
+ ${msg.role === "assistant" ? '<div class="avatar">' + logo + "</div>" : ""}
+ <div class="bubble">${msg.label ? `<small class="source">${esc(msg.label)}</small>` : ""}<div class="plain">${esc(msg.text)}</div>${msg.role === "assistant" ? resultBody(s, msg) : ""}<small class="stamp">${time(s, msg.at).slice(0, 5)}</small></div>
+ </article>`,
+    )
     .join("");
+  const welcome = `<div class="welcome">${logo}<h1>Чем помочь?</h1><p>Выберите пример или напишите сообщение</p><div class="examples">${examples.map((x, i) => btn("prompt", icon(["menu", "plus", "chat"][i]) + x, "box")).join("")}</div></div>`;
+  const disabled = `<div class="not-connected"><h3>Агент не подключён</h3><p>Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
   return (
-    heading +
-    `<div class="chatAccount">${esc(accountName(m.account_id))} · ${esc(m.account_id)}</div>
- <div id="chat" class="scroll">${!s.demo ? '<h3>Агент не подключён</h3><p class="muted">Ручное управление доступно. Включите «Демо-агент» в настройках для учебного примера.</p>' : !history ? '<h3>Изменение параметров</h3><p class="muted">Демо-агент отвечает по учебному шаблону без LLM. Попробуйте пример.</p>' + btn("example", "Уменьши шаг покупки до 0,3%. Стоп оставь прежним", "example") : ""}
- ${history}${chat.waiting ? "<p>Готовлю предложение…</p>" : ""}</div>
- <div class="composer"><textarea rows="2" name="message" aria-label="Сообщение агенту" placeholder="Сообщение агенту…" ${!s.demo ? "disabled" : ""}>${esc(chat.input)}</textarea>
- ${btn("send", icon("send"), "primary icon", 'aria-label="Отправить" title="Отправить (Enter)" ' + (!s.demo || chat.waiting ? "disabled" : ""))}</div>`
+    header +
+    `<div id="chat" class="scroll" data-chat="${chat.id}"><div class="feed">${history || welcome}${chat.waiting ? '<p class="pending">Готовлю ответ…</p>' : ""}${s.demo ? "" : disabled}</div></div>
+ ${chat.unread ? btn("latest", icon("down") + "Новые ответы", "latest box") : ""}
+ <div class="composer"><div class="entrybar">
+ <textarea rows="2" name="message" aria-label="Сообщение агенту" placeholder="Сообщение агенту…" ${s.demo ? "" : "disabled"}>${esc(chat.input)}</textarea>
+ <div class="row">${btn("context", icon("link") + `<span>${esc(label)}</span>`, "scope", `title="${esc(label)}" aria-label="Выбрать контекст"`)}<i></i>
+ ${btn("send", icon("send"), "primary icon", 'aria-label="Отправить" title="Отправить (Enter)" ' + (!s.demo || chat.waiting || !chat.input.trim() || !s.online ? "disabled" : ""))}</div></div></div>`
+  );
+}
+function agentPage(s, chat) {
+  const msg = chat.messages.find((x) => x.id === s.detail);
+  return (
+    historyPanel(s, chat) +
+    `<main class="conversation">${conversation(s, chat)}</main>` +
+    (msg
+      ? `<aside class="right detail"><div class="heading row"><h2>Сравнение</h2><i></i>${ib("dismiss-detail", "close", "Закрыть сравнение", "box")}</div><div class="scroll pad"><p>${esc(msg.label)}</p>${comparisonTable(msg, true)}<p>${esc(msg.note)}</p></div></aside>`
+      : "")
   );
 }

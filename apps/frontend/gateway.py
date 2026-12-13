@@ -1,0 +1,72 @@
+"""One Streamlit session forwards explicit commands to the existing HTTP API."""
+
+from urllib.parse import quote
+from uuid import UUID
+
+import httpx
+
+BASE = "/api/v1/mandates"
+
+
+def request(client, command):
+    action = command["action"]
+    body = command.get("body", {})
+    if action == "instrument":
+        identifier = body["instrument_id"].strip()
+        if not identifier or identifier in {".", ".."} or "/" in identifier:
+            raise ValueError("Некорректный идентификатор")
+        return client.get("/api/v1/instruments/" + quote(identifier, safe=""))
+    if action == "create":
+        return client.post(BASE, json=body)
+    card = f"{BASE}/{UUID(command['mid'])}"
+    if action == "edit":
+        return client.patch(card, json=body)
+    if action in ("copy", "versions"):
+        return client.post(f"{card}/{action}", json=body)
+    version = f"{card}/versions/{UUID(command['vid'])}"
+    if action == "save":
+        return client.patch(version, json=body)
+    if action in ("validate", "start", "replace", "cancel"):
+        return client.post(f"{version}/{action}", json=body)
+    raise ValueError("Неизвестная команда")
+
+
+def exchange(client, command, seen):
+    """Deduplicate writes before I/O, including when a reply is lost."""
+    result = {"id": command.get("id"), "online": False}
+    action = command.get("action", "refresh")
+    if action != "refresh" and command["id"] not in seen:
+        seen.add(command["id"])
+        try:
+            response = request(client, command)
+            result["reply"] = {
+                "ok": response.is_success,
+                "status": response.status_code,
+                "data": response.json(),
+            }
+        except httpx.RequestError:
+            result["reply"] = {
+                "ok": False,
+                "data": {
+                    "code": "UNKNOWN_RESULT",
+                    "message": "Ответ не получен. Проверьте фактическое состояние перед повтором.",
+                },
+            }
+        except (ValueError, KeyError):
+            result["reply"] = {"ok": False, "data": {"message": "Проверьте данные запроса."}}
+    try:
+        health = client.get("/health").raise_for_status().json()
+        version = client.get("/version").raise_for_status().json()
+        cards = client.get(BASE).raise_for_status().json()
+        mid = command.get("mid")
+        if action in ("create", "copy") and result.get("reply", {}).get("ok"):
+            mid = result["reply"]["data"]["id"]
+        events = []
+        if any(m["id"] == mid for m in cards):
+            events = client.get(f"{BASE}/{UUID(mid)}/events").raise_for_status().json()
+        result.update(
+            online=True, health=health, version=version, cards=cards, mid=mid, events=events
+        )
+    except (httpx.HTTPError, ValueError):
+        pass
+    return result

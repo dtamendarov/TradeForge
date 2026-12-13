@@ -1,58 +1,36 @@
 import os
-from urllib.parse import quote
+from pathlib import Path
 
 import httpx
 import streamlit as st
+from gateway import exchange
+from mandates import ACCOUNTS, INSTRUMENTS, LABELS, TEMPLATE
 
-st.set_page_config(page_title="TradeForge")
-st.title("TradeForge")
-st.info("Учебный режим. Эта сборка использует только учебные данные.")
-st.caption(
-    "Сгенерированные алгоритмы могут содержать ошибки. Проверяйте их до запуска. "
-    "Для автоматизированной торговли рекомендуется отдельный брокерский счёт."
+st.set_page_config(page_title="TradeForge", layout="wide", initial_sidebar_state="collapsed")
+assets = Path(__file__).parent / "studio"
+url = os.getenv("BACKEND_URL", "http://localhost:8000")
+session = st.session_state
+
+
+@st.cache_resource
+def component(css, script):
+    return st.components.v2.component("tradeforge_studio", css=css, js=script)
+
+
+def receive():
+    session.pending = session.studio.get("request")
+
+
+if "seen" not in session:
+    session.seen = set()
+command = session.pop("pending", None) or {}
+with httpx.Client(base_url=url, timeout=3.0, trust_env=False) as client:
+    data = exchange(client, command, session.seen)
+data.update(template=TEMPLATE, accounts=ACCOUNTS, instruments=INSTRUMENTS, labels=LABELS, url=url)
+st.html(
+    "<style>header[data-testid='stHeader']{display:none} .stMainBlockContainer{padding:0!important;max-width:none!important}</style>"
 )
-
-status = st.empty()
-st.button("Повторить подключение")
-section = st.radio("Раздел", ["Инструмент", "Поручения"], horizontal=True)
-if section == "Инструмент":
-    identifier = st.text_input("Идентификатор инструмента", "demo-equity-01").strip()
-    fetch = st.button("Получить инструмент", type="primary")
-result = st.empty()
-
-
-def show_instrument(client: httpx.Client):
-    if not identifier or identifier in {".", ".."} or "/" in identifier:
-        result.error("Введите корректный идентификатор инструмента.")
-        return
-    response = client.get("/api/v1/instruments/" + quote(identifier, safe=""))
-    if response.status_code in (404, 503):
-        result.error(response.json()["message"])
-        return
-    response.raise_for_status()
-    result.json(response.json())
-
-
-try:
-    with httpx.Client(
-        base_url=os.getenv("BACKEND_URL", "http://localhost:8000"), timeout=3.0
-    ) as client:
-        health = client.get("/health")
-        if health.status_code != 503:
-            health.raise_for_status()
-        version = client.get("/version").raise_for_status().json()
-        details = f"Адаптер: {health.json()['adapter']} · Версия: {version['version']}"
-        if health.status_code == 503:
-            status.warning(f"Backend подключён, источник данных недоступен. {details}")
-        else:
-            status.success(f"Backend подключён · {details}")
-            if section == "Поручения":
-                from mandates import render
-
-                render(client)
-            elif fetch:
-                show_instrument(client)
-except httpx.RequestError:
-    status.error("Нет связи с Backend. Повторите подключение.")
-except (httpx.HTTPStatusError, ValueError, KeyError, TypeError):
-    status.error("Некорректный ответ Backend. Повторите подключение.")
+script = "\n".join((assets / name).read_text() for name in ("model.js", "view.js", "studio.js"))
+component((assets / "studio.css").read_text(), script)(
+    key="studio", data=data, on_request_change=receive
+)

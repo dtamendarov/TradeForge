@@ -117,6 +117,12 @@ STUDIO_URL по умолчанию равен http://127.0.0.1:8501.
 GitHub Actions запускает проверки для push и pull request без секретов.
 [Архитектура и подключение адаптера](docs/architecture.md).
 
-## Лицензия
+### License
 
-[MIT](LICENSE) © 2026 Dmitri Tamendarov.
+Copyright © 2026 Dmitri Tamendarov. All rights reserved.
+
+TradeForge is proprietary and confidential software.
+Unauthorized use, modification, reproduction, or distribution
+is prohibited.
+
+See the [LICENSE](LICENSE) file for details.

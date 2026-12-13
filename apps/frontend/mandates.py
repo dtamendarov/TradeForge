@@ -12,6 +12,7 @@ TEMPLATE = {
             "name": label,
             "unit": "%",
             "type": "percent",
+            "required": True,
             "minimum": "0.01",
             "maximum": "20",
             "default": default,

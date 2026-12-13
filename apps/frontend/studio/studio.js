@@ -4,8 +4,12 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     return;
   }
   const s = initial(data);
-  s.chats = new Map();
-  s.agent = false;
+  s.dialogs = conversations(s);
+  s.agent = preference("section", "Студия") === "Агент";
+  remember("section", s.agent ? "Агент" : "Студия");
+  s.chatSearch = "";
+  s.editors = new Map();
+  s.width = Number(preference("width", "0"));
   s.demo = false;
   const ui = document.createElement("div");
   ui.id = "studio";
@@ -15,9 +19,59 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   const modal = document.createElement("dialog");
   root.append(modal);
   const ask = (q) => modal.querySelector(q);
+  const themes = ["porcelain", "cobalt"];
+  function themePreference(value) {
+    for (const storage of ["localStorage", "sessionStorage"]) {
+      try {
+        if (value) window[storage].setItem("tradeforge.theme", value);
+        return window[storage].getItem("tradeforge.theme");
+      } catch {
+        // The current component still holds the choice if both stores are blocked.
+      }
+    }
+  }
+  const savedTheme = themePreference();
+  let theme = themes.includes(savedTheme)
+    ? savedTheme
+    : window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+      ? "cobalt"
+      : "porcelain";
+  function themeAction() {
+    return theme === "cobalt" ? "Включить светлую тему" : "Включить тёмную тему";
+  }
+  function appearance() {
+    return `<fieldset class="appearance"><legend>Оформление</legend>${themes
+      .map(
+        (id) => `<label>
+    <input type="radio" name="theme" value="${id}" ${theme === id ? "checked" : ""}>
+    <span class="swatches" data-palette="${id}" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+    ${id === "cobalt" ? "Cobalt · тёмная" : "Porcelain · светлая"}</label>`,
+      )
+      .join("")}</fieldset>`;
+  }
+  function setTheme(id, persist = true) {
+    theme = id;
+    if (persist) themePreference(id);
+    const host = root.host || root;
+    host.dataset.palette = id;
+    document.documentElement.dataset.tradeforge = id;
+    const toggle = $('[data-act="theme"]');
+    if (toggle) {
+      toggle.title = themeAction();
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.innerHTML = icon(theme === "cobalt" ? "sun" : "moon");
+    }
+    for (const input of modal.querySelectorAll('input[name="theme"]'))
+      input.checked = input.value === theme;
+  }
+  setTheme(theme, false);
+
   let trigger = setTriggerValue,
     pending = null,
     noticeTimer;
+  const noticeSize = new ResizeObserver(([entry]) => {
+    if (entry.target.isConnected) ui.style.height = "calc(100dvh - " + entry.target.offsetHeight + "px)";
+  });
   const small = () => innerWidth < 900;
   function notice(message, long = false) {
     clearTimeout(noticeTimer);
@@ -29,8 +83,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       root.append(box);
     }
     box.textContent = message;
-    noticeTimer = setTimeout(() => box.remove(), long ? 7000 : 3600);
-    box.onclick = () => box.remove();
+    noticeSize.observe(box);
+    function remove() {
+      noticeSize.unobserve(box);
+      ui.style.removeProperty("height");
+      box.remove();
+    }
+    noticeTimer = setTimeout(remove, long ? 7000 : 3600);
+    box.onclick = remove;
   }
   function dialog(name, html, handle = () => {}) {
     modal.innerHTML = `<div class="row heading"><h2>${esc(name)}</h2><i></i>${ib("dismiss", "close", "Закрыть")}</div><div class="dialogBody">${html}<p class="error" role="alert"></p></div>`;
@@ -76,7 +136,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const missing = s.cards.some((m) => !d.cards.some((x) => x.id === m.id));
       if (missing) {
         s.tabs.clear();
-        s.chats.clear();
+        s.dialogs = conversations(s);
+        s.detail = null;
+        s.editors.clear();
         s.mid = null;
         s.events = {};
         s.expanded.clear();
@@ -93,6 +155,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       if (!s.initialized && s.cards.length) {
         const first = s.cards.find((x) => x.account_id === s.account) || s.cards[0];
         openCard(s, first);
+        if (!s.agent) s.dialogs.restore(first, preferred(first));
         queueMicrotask(() => request());
       }
     }
@@ -105,6 +168,12 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   function render() {
     const c = context(s);
     const { m, t, v, b, a } = c;
+    const chat = s.dialogs.current();
+    const oldFeed = $("#chat");
+    if (oldFeed?.dataset.chat === chat.id && oldFeed.clientHeight) chat.scroll = oldFeed.scrollTop;
+    if (!s.lastAgent && $("#content") && s.previousTab) s.previousTab.scroll = $("#content").scrollTop;
+    s.lastAgent = s.agent;
+    s.previousTab = t;
     const positions = all(".scroll,.tabs").map((el) => [el.id, el.scrollTop, el.scrollLeft]);
     const focused = root.activeElement,
       fieldKey = focused?.dataset.field,
@@ -113,32 +182,36 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       end = focused?.selectionEnd;
     const openDetails = all("details").map((el) => el.open);
     ui.className = [
-      s.agent ? "agent" : "",
-      s.side ? "" : "hiddenSide",
+      s.agent ? "fullAgent" : "studioView",
+      s.detail ? "withDetail" : "",
+      s.side || s.agent ? "" : "hiddenSide",
       s.tree ? "showTree" : "",
       s.compact ? "compact" : "",
-      s.mobile,
+      s.agent ? "center" : s.mobile,
       s.online ? "" : "offline",
     ].join(" ");
     const status = s.online
       ? dot("RUNNING") + "Подключено"
       : `Нет связи · Устарело ${s.last ? time(s, s.last) : ""} ${btn("refresh", "Повторить", "box")}`;
     const empty = !s.cards.some((x) => x.account_id === s.account);
-    ui.innerHTML = `<header class="row">${ib("tree", "menu", "Поручения", "small-screen")}<div class="brand">${logo}<b>TradeForge</b></div>
-  <div class="layout">${switcher(["Студия", "С агентом"], s.agent ? "С агентом" : "Студия", "layout")}</div>
+    ui.innerHTML = `<header class="row">${ib("tree", "menu", s.agent ? "История диалогов" : "Поручения", "small-screen")}<div class="brand" role="img" aria-label="TradeForge">${logo}<b>TradeForge</b></div>
+  <div class="layout">${switcher(["Студия", "Агент"], s.agent ? "Агент" : "Студия", "layout")}</div>
   <label class="account">Счёт ${choice("account", "Счёт", accounts(s), s.account)}</label><i></i>
-  ${btn("mode", "Учебный режим", "mode")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}</header>
+  <span class="agent-indicator">${s.demo ? "Демо-агент" : "Агент не подключён"}</span>${btn("mode", "Учебный режим", "mode")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
   <div class="workspace">
-  <aside class="nav">${tree(s)}</aside>
+  ${
+    s.agent
+      ? agentPage(s, chat)
+      : `<aside class="nav">${tree(s)}</aside>
   <main>
-   <div class="row tabbar"><div class="tabs" id="tabs">${tabs(s)}</div><i></i>${ib("side", "panel", s.side && !small() ? "Свернуть панель" : "Показать панель")}</div>
+   <div class="row tabbar"><div class="tabs" id="tabs">${tabs(s)}</div><i></i>${btn("side", icon("panel") + "Открыть чат", "box show-chat")}</div>
    ${
      m
        ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
    ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${ib("more", "more", "Меню поручения", "box")}</div>
    ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason])}</small>` : ""}
-   <div class="strip row">${switcher([...(s.agent ? ["Параметры"] : []), "Алгоритм", "Код", "Версии", "Состояние"], !s.agent && t.section === "Параметры" ? "Алгоритм" : t.section, "section")}</div>
-   ${s.agent && t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c, true)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
+   <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
+   ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
    <section class="bottom">${journal(s, c)}</section>`
        : `<section class="empty"><div class="emptyLogo">${logo}</div>
    <h1>${empty ? "Поручений пока нет" : "Откройте поручение"}</h1>
@@ -146,14 +219,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
    ${btn("create", icon("plus") + "Создать поручение", "primary write")}</section>`
    }
   </main>
-  <aside class="right">${
-    s.agent
-      ? conversation(s, c)
-      : `<div class="row heading">${ib("side", "back", "Назад", "mobile-only")}<h2>Параметры</h2><i></i>${ib("side", "panel", "Свернуть", "desktop")}</div>
-  ${m ? `<div class="context row">${esc(m.ticker)} ${tag(v, true)}</div>${parameters(s, c)}` : '<p class="pad muted">Здесь появятся параметры выбранной версии.</p>'}`
-  }</aside>
+  <aside class="right conversation"><div id="split" role="separator" aria-label="Ширина чата" aria-orientation="vertical" tabindex="0"></div>${conversation(s, chat)}</aside>`
+  }
   </div>
-  <footer class="row"><span>${m ? esc(m.ticker) + "　/　v" + v.version + " · " + statuses[v.status] : "TradeForge Studio"}</span><span class="dirty">${b?.dirty ? "Не сохранено" : ""}</span><i></i>${s.online ? "" : "Данные устарели"} <span>${s.version ? "v" + esc(s.version.version) + " · " + esc(s.version.build) : ""}</span></footer>`;
+  <footer class="row"><span>${s.agent ? "Агент" : m ? esc(m.ticker) + "　/　v" + v.version + " · " + statuses[v.status] : "TradeForge Studio"}</span><span class="dirty">${!s.agent && b?.dirty ? "Не сохранено" : ""}</span><i></i>${s.online ? "" : "Данные устарели"} <span>${s.version ? "v" + esc(s.version.version) + " · " + esc(s.version.build) : ""}</span></footer>`;
     lock();
     for (const [id, y, x] of positions) {
       const el = id && $("#" + id);
@@ -162,6 +231,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         el.scrollLeft = x;
       }
     }
+    if ($("#chat")) $("#chat").scrollTop = chat.scroll || 0;
+    if ($("#content") && t?.scroll != null) $("#content").scrollTop = t.scroll;
+    resize();
     all("details").forEach((el, i) => (el.open = !!openDetails[i]));
     const target = fieldKey
       ? all("[data-field]").find((el) => el.dataset.field === fieldKey)
@@ -218,8 +290,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     render();
     return true;
   }
-  function guard(go) {
-    const c = context(s);
+  function guard(go, c = context(s)) {
     if (!c.b?.dirty) return go();
     dialog(
       "Не сохранено",
@@ -235,7 +306,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   function showCard(m, id) {
     openCard(s, m, id);
     const tab = s.tabs.get(m.id);
-    if (s.agent && (!tab.sectionChosen || id)) tab.section = "Параметры";
+    tab.marked = null;
+    if (id) tab.section = "Параметры";
+    s.dialogs.restore(m, version(m, tab.vid));
     render();
     $(".tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     request();
@@ -351,67 +424,245 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         }) + details(r.data);
     };
   }
-  function sendMessage(c) {
-    const { m, v } = c,
-      chat = chatFor(s, m.id);
-    if (!s.demo || chat.waiting || !chat.input.trim()) return;
+
+  function selectSection(agent) {
+    const { m, v } = context(s);
+    const chat = s.dialogs.current();
+    if (!agent && s.agent) {
+      if (chat.mid !== (m?.id || null)) s.dialogs.restore(m, v);
+      else if (m && chat.vid !== v.id) s.dialogs.bind(chat, m.id, v.id);
+    }
+    s.agent = agent;
+    remember("section", agent ? "Агент" : "Студия");
+    s.detail = null;
+    s.tree = false;
+    s.mobile = "center";
+    render();
+  }
+  function scrollLatest(chat) {
+    if (s.dialogs.current() !== chat) return;
+    const feed = $("#chat");
+    if (feed) {
+      feed.scrollTop = feed.scrollHeight;
+      chat.scroll = feed.scrollTop;
+    }
+  }
+  function chooseContext() {
+    const chat = s.dialogs.current();
+    dialog(
+      "Контекст диалога",
+      `<input name="lookup" aria-label="Поиск по названию" placeholder="Название или тикер"><section></section>${chat.mid ? btn("unbind", "Убрать из контекста", "box") : ""}`,
+      (id, el) => {
+        if (id === "unbind") s.dialogs.bind(chat, null, null);
+        else s.dialogs.bind(chat, el.dataset.mid, id);
+        modal.close();
+        render();
+        $("[name=message]")?.focus();
+      },
+    );
+    const input = ask("input");
+    input.oninput = () => {
+      ask("section").innerHTML =
+        accountCards(s, s.account)
+          .filter((x) =>
+            (x.name + " " + x.ticker).toLowerCase().includes(input.value.toLowerCase().trim()),
+          )
+          .map(
+            (m) =>
+              `<p><b>${esc(m.name)}</b> · ${esc(m.ticker)} · ${m.id.slice(0, 8)}</p><div class="row wrap">${m.versions
+                .slice()
+                .reverse()
+                .map((v) => btn(v.id, versionLabel(v), "box", `data-mid="${m.id}"`))
+                .join("")}</div>`,
+          )
+          .join("") || "<p>Подходящих поручений нет</p>";
+    };
+    input.oninput();
+    input.focus();
+  }
+  async function refreshObject(m) {
+    if (pending) await pending.done;
+    await request("refresh", {}, m || null, null);
+  }
+  async function sendMessage() {
+    const chat = s.dialogs.current(),
+      { m, v } = linked(s, chat);
+    if (!s.demo || !s.online || chat.waiting || !chat.input.trim()) return;
     const msg = {
       id: crypto.randomUUID(),
+      dialogId: chat.id,
       at: Date.now(),
-      mid: m.id,
-      account: m.account_id,
-      vid: v.id,
-      number: v.version,
-      revision: m.revision,
+      mid: chat.mid,
+      vid: chat.vid,
+      account: chat.account,
+      label: accountName(chat.account) + " · " + contextLabel(m, v),
+      revision: m?.revision,
       role: "user",
       text: chat.input.trim(),
     };
     chat.messages.push(msg);
     chat.input = "";
     chat.waiting = true;
+    chat.at = msg.at;
+    chat.unread = false;
     render();
+    scrollLatest(chat);
     $("[name=message]")?.focus();
-    if ($("#chat")) $("#chat").scrollTop = $("#chat").scrollHeight;
-    setTimeout(() => {
-      const answer = demoAnswer(msg, m, v);
-      chat.messages.push(answer);
+    await Promise.all([new Promise((done) => setTimeout(done, 650)), refreshObject(m)]);
+    const feed = $("#chat");
+    const visible = s.dialogs.current() === chat && feed;
+    const reading = visible && feed.scrollHeight - feed.scrollTop - feed.clientHeight > 50;
+    if (!s.demo) {
       chat.waiting = false;
-      if (s.mid === msg.mid && s.agent) {
-        render();
-        if ($("#chat")) $("#chat").scrollTop = $("#chat").scrollHeight;
-      }
-    }, 650);
-  }
-  async function applyProposal(msg, choiceId) {
-    const c = context(s),
-      { m, t, b } = c;
-    if (!m || !s.demo || !s.online || msg.applying || msg.done || !msg.changes.length) return;
-    const invalid = validateProposal(msg, m);
-    if (invalid) {
-      notice(invalid);
       render();
       return;
     }
-    if (b.dirty) return guard(() => applyProposal(msg, choiceId));
-    const origin = version(m, msg.vid);
+    const answer = demoAnswer(s, msg, m, v);
+    chat.messages.push(answer);
+    chat.waiting = false;
+    chat.at = answer.at;
+    chat.unread = !!reading;
+    render();
+    if (visible && !reading) scrollLatest(chat);
+  }
+  function editProject(msg) {
+    const x = msg.project;
+    dialog(
+      "Изменить проект",
+      `<form><label>Название *<input name="name" required value="${esc(x.name)}"></label>
+   <label>Назначение *<textarea required name="description">${esc(x.description)}</textarea></label>
+   <label>Инструмент *${choice(
+     "instrument",
+     "Инструмент",
+     s.settings.instruments.map((i) => [i, i]),
+     x.instrument_id,
+   )}</label>
+   ${s.settings.template.parameter_schema.map((p) => `<label>${esc(p.name)}${p.required ? " *" : ""} · ${esc(p.unit)}<small>от ${esc(p.minimum)} до ${esc(p.maximum)}</small>${field(p, x, false)}<small class="error">${esc(x.errors[p.key])}</small></label>`).join("")}
+   <button class="primary">Готово</button></form>`,
+    );
+    ask("form").onsubmit = (e) => {
+      e.preventDefault();
+      const fields = new FormData(e.target);
+      x.name = fields.get("name").trim();
+      x.description = fields.get("description").trim();
+      x.instrument_id = fields.get("instrument");
+      for (const node of e.target.querySelectorAll("[data-field]"))
+        x.fields[node.dataset.field] = node.value;
+      x.errors = {};
+      msg.error = "";
+      modal.close();
+      render();
+    };
+  }
+  function saved(chat, msg, m, v) {
+    msg.saved = { mid: m.id, vid: v.id };
+    msg.done = `${m.name} · ${versionLabel(v)}`;
+    if (s.dialogs.current() === chat && chat.mid === msg.mid && chat.vid === msg.vid)
+      s.dialogs.bind(chat, m.id, v.id);
+    else if (chat.mid === msg.mid && chat.vid === msg.vid) {
+      chat.mid = m.id;
+      chat.vid = v.id;
+    }
+    chat.at = Date.now();
+  }
+  async function saveProject(chat, msg) {
+    const x = msg.project,
+      template = s.settings.template;
+    if (msg.done || msg.busy || !s.online || !s.demo) return;
+    if (msg.uncertain) {
+      msg.busy = true;
+      render();
+      await refreshObject(null);
+      msg.busy = false;
+      render();
+      if (!s.online) return;
+      const matches = accountCards(s, msg.account).filter(
+        (m) => !msg.uncertain.has(m.id) && m.name === x.name && m.instrument_id === x.instrument_id,
+      );
+      if (matches.length) {
+        msg.error =
+          "В списке появилось одноимённое поручение. Сверьте его с проектом перед созданием новой карточки.";
+        return render();
+      }
+      msg.uncertain = null;
+    }
+    const parameters = values(template, x);
+    x.errors = Object.fromEntries(
+      template.parameter_schema
+        .filter((p) => p.required && parameters[p.key] == null)
+        .map((p) => [p.key, "Обязательное поле"]),
+    );
+    if (!x.name || !x.description || Object.keys(x.errors).length) return editProject(msg);
+    msg.busy = true;
+    render();
+    const before = new Set(s.cards.map((m) => m.id));
+    const body = {
+      ...template,
+      account_id: msg.account,
+      name: x.name,
+      description: x.description,
+      instrument_id: x.instrument_id,
+      parameters,
+    };
+    const r = await request("create", body, null, null);
+    msg.busy = false;
+    if (!r) return render();
+    if (r.ok) saved(chat, msg, r.data, r.data.versions[0]);
+    else if (r.data.code === "UNKNOWN_RESULT") {
+      const candidates = s.cards.filter(
+        (m) =>
+          !before.has(m.id) &&
+          m.account_id === msg.account &&
+          m.name === x.name &&
+          m.instrument_id === x.instrument_id &&
+          m.script === body.script &&
+          m.versions.length === 1 &&
+          template.parameter_schema.every((p) =>
+            equal(p, parameters[p.key], m.versions[0].parameters[p.key]),
+          ),
+      );
+      if (candidates.length === 1) saved(chat, msg, candidates[0], candidates[0].versions[0]);
+      else {
+        msg.error = r.data.message;
+        msg.uncertain = before;
+      }
+    } else {
+      msg.error = r.data.message;
+      x.errors = r.data.details || {};
+      if (r.status === 422 && s.dialogs.current() === chat) editProject(msg);
+    }
+    render();
+    scrollLatest(chat);
+  }
+  function guardTarget(m, go) {
+    const t = s.tabs.get(m.id);
+    if (!t?.buffer?.dirty) return go();
+    guard(go, { m, t, v: version(m, t.vid), b: t.buffer });
+  }
+  async function applyProposal(chat, msg, choiceId) {
+    if (msg.busy || msg.done || !msg.changes.length || !s.online || !s.demo) return;
+    const { m, v: origin } = linked(s, msg);
+    if (!m || validateProposal(msg, m)) return render();
+    if (s.tabs.get(m.id)?.buffer?.dirty) return guardTarget(m, () => applyProposal(chat, msg, choiceId));
     let target = version(m, msg.target || choiceId);
     if (!target && !choiceId && editable(origin)) target = origin;
     const drafts = m.versions.filter(editable);
     if (!target && !choiceId && drafts.length) {
       dialog(
         "Выберите черновик",
-        drafts
-          .map((x) => btn(x.id, "v" + x.version + " · " + statuses[x.status], "box write"))
-          .join("") + btn("new", "Создать новый", "box write"),
+        drafts.map((x) => btn(x.id, versionLabel(x), "box write")).join("") +
+          btn("new", "Создать новый", "box write"),
         (id) => {
           modal.close();
-          applyProposal(msg, id);
+          applyProposal(chat, msg, id);
         },
       );
       return;
     }
     if (target && !editable(target)) return notice("Версия уже недоступна для изменения.");
-    msg.applying = true;
+    msg.busy = true;
+    msg.error = "";
+    msg.issues = {};
     render();
     try {
       let card = m;
@@ -422,39 +673,95 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           m,
           origin,
         );
-        if (fail(result, c)) return;
+        if (result?.data.code === "UNKNOWN_RESULT") {
+          card = linked(s, msg).m;
+          const created = card?.versions.filter(
+            (x) => x.parent_version_id === origin.id && !version(m, x.id) && x.status === "DRAFT",
+          );
+          if (created?.length !== 1) {
+            msg.error = result.data.message;
+            return;
+          }
+          target = created[0];
+          msg.target = target.id;
+          msg.revision = card.revision;
+          msg.error = result.data.message + " Создана v" + target.version + ".";
+          return;
+        }
+        if (!result?.ok) {
+          msg.error = result?.data.message;
+          return;
+        }
         card = result.data;
         target = card.versions.at(-1);
         msg.revision = card.revision;
       }
       msg.target = target.id;
-      if (s.mid === m.id && t.vid === c.v.id && !t.buffer?.dirty) {
-        openCard(s, card, target.id);
-        t.section = "Параметры";
-        t.lastField = msg.changes[0].key;
-      }
       const parameters = {
         ...target.parameters,
         ...Object.fromEntries(msg.changes.map((x) => [x.key, x.next])),
       };
       const result = await request("save", { revision: card.revision, parameters }, card, target);
-      if (fail(result, context(s))) return;
-      const running = active(result.data);
-      msg.done =
-        "Изменения сохранены в v" +
-        target.version +
-        "." +
-        (running ? " Версия v" + running.version + " продолжает работать." : "");
+      const actual = linked(s, msg).m;
+      const checked = version(actual, target.id);
+      if (
+        !result?.ok &&
+        !(
+          result?.data.code === "UNKNOWN_RESULT" &&
+          checked &&
+          actual.revision > card.revision &&
+          msg.changes.every((x) => checked.parameters[x.key] === x.next)
+        )
+      ) {
+        if (result?.status === 422) msg.issues = result.data.details;
+        msg.error = `v${target.version} · ${result?.data.message || "Сохранение не завершено"} ${Object.entries(
+          result?.data.details || {},
+        )
+          .map(([k, x]) => k + ": " + x)
+          .join(", ")}`;
+        return;
+      }
+      const updated = result.ok ? result.data : actual;
+      saved(chat, msg, updated, version(updated, target.id));
+      const running = active(updated);
+      msg.done = `Изменения сохранены в v${target.version}. ${msg.done}.${running ? " Версия v" + running.version + " продолжает работать." : ""}`;
       msg.note = "";
-      if (s.mid === m.id && t.vid === target.id && !t.buffer?.dirty) {
-        t.buffer = null;
-        s.mobile = "center";
-        notice(msg.done);
+      if (
+        !s.agent &&
+        s.mid === m.id &&
+        s.dialogs.current() === chat &&
+        context(s).v.id === origin.id &&
+        !context(s).b.dirty
+      ) {
+        openCard(s, updated, target.id);
+        context(s).t.section = "Параметры";
       }
     } finally {
-      msg.applying = false;
+      msg.busy = false;
       render();
+      scrollLatest(chat);
     }
+  }
+  function openResult(chat, msg, el) {
+    const { m, v } = linked(s, { account: s.account, mid: el.dataset.mid, vid: el.dataset.vid });
+    if (!v) return notice("Версия больше недоступна");
+    const go = () => {
+      s.dialogs.bind(chat, m.id, v.id);
+      s.agent = false;
+      remember("section", "Студия");
+      s.side = true;
+      s.detail = null;
+      openCard(s, m, v.id);
+      const tab = s.tabs.get(m.id);
+      tab.section = "Параметры";
+      tab.marked = msg.changes?.map((x) => x.key);
+      render();
+      request();
+      const field = all("[data-field]").find((el) => el.dataset.field === msg.changes?.[0]?.key);
+      field?.focus();
+    };
+    if (s.tabs.get(m.id)?.vid !== v.id) return guardTarget(m, go);
+    go();
   }
 
   function settings() {
@@ -476,6 +783,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           last: "Обновлено",
         },
       ) +
+        appearance() +
         "<label>Часовой пояс" +
         choice(
           "tz",
@@ -489,10 +797,11 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         "</label>" +
         '<label class="demo"><input type="checkbox" name="demo" ' +
         (s.demo ? "checked" : "") +
-        '>Демо-агент</label><p class="muted">Фиксированный учебный ответ. Подключение LLM не требуется.</p>' +
+        '>Демо-агент</label><p class="muted">Фиксированные учебные сценарии. Подключение LLM не требуется.</p>' +
         details({ health: s.health, version: s.version }) +
         btn("dismiss", "Готово", "box"),
     );
+    ask(".appearance").onchange = (e) => setTheme(e.target.value);
     ask("[name=demo]").onchange = (e) => {
       s.demo = e.target.checked;
       render();
@@ -502,13 +811,55 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       render();
     };
   }
-  ui.onfocusin = (e) => {
-    if (e.target.dataset.field) context(s).t.lastField = e.target.dataset.field;
+  function resize(value = s.width) {
+    const max = Math.min(
+      innerWidth * 0.48,
+      innerWidth - (innerWidth >= 1440 ? innerWidth * 0.19 : innerWidth >= 1200 ? 230 : 0) - 520,
+    );
+    const width = Math.round(
+      Math.max(310, Math.min(max, value || (innerWidth >= 1440 ? innerWidth * 0.31 : 334))),
+    );
+    ui.style.setProperty("--chat-width", width + "px");
+    const bar = $("#split");
+    if (bar) {
+      bar.setAttribute("aria-valuemin", 310);
+      bar.setAttribute("aria-valuemax", Math.max(310, Math.round(max)));
+      bar.setAttribute("aria-valuenow", width);
+    }
+    return width;
+  }
+  ui.onpointerdown = (e) => {
+    if (e.target.id !== "split") return;
+    const bar = e.target;
+    bar.setPointerCapture(e.pointerId);
+    bar.onpointermove = (move) => {
+      s.width = resize(innerWidth - move.clientX);
+    };
+    bar.onlostpointercapture = () => {
+      bar.onpointermove = null;
+      remember("width", s.width);
+    };
   };
+  const observer = new ResizeObserver(() => resize());
+  observer.observe(ui);
+  function closeDetail() {
+    const id = s.detail;
+    s.detail = null;
+    render();
+    $(`article[data-id="${id}"] [data-act="detail"]`)?.focus();
+  }
   ui.onkeydown = (e) => {
+    if (e.target.id === "split" && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+      e.preventDefault();
+      s.width = resize(resize() + (e.key === "ArrowLeft" ? 20 : -20));
+      remember("width", s.width);
+      return;
+    }
+    if (e.key === "Escape" && s.detail) return closeDetail();
+
     if (e.target.name === "message" && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      sendMessage(context(s));
+      sendMessage();
       return;
     }
     if (e.key === "Escape" && s.tree) {
@@ -520,7 +871,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   ui.oninput = (e) => {
     const el = e.target;
     if (el.name === "message") {
-      chatFor(s, s.mid).input = el.value;
+      const chat = s.dialogs.current();
+      chat.input = el.value;
+      $("[data-act=send]").disabled = !s.demo || chat.waiting || !el.value.trim() || !s.online;
+      return;
+    }
+    if (el.name === "chatSearch") {
+      s.chatSearch = el.value;
+      render();
       return;
     }
     if (el.name === "search") {
@@ -542,14 +900,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const id = el.value;
       el.value = s.account;
       guard(() => {
+        s.editors.set(s.account, s.mid);
         s.account = id;
-        s.mid = null;
         s.tree = false;
-        const m =
-          s.cards.find((x) => x.account_id === id && s.tabs.has(x.id)) ||
+        s.detail = null;
+        s.chatSearch = "";
+        const card =
+          s.cards.find((x) => x.account_id === id && x.id === s.editors.get(id)) ||
           s.cards.find((x) => x.account_id === id);
-        if (m) showCard(m);
-        else render();
+        s.mid = null;
+        if (card) openCard(s, card);
+        if (!s.agent) s.dialogs.restore(card, context(s).v);
+        render();
+        request();
       });
     }
     if (el.name === "filter") {
@@ -570,36 +933,85 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       { m, t, v, a } = c;
     const id = el.closest("[data-mid]")?.dataset.mid;
     const target = s.cards.find((x) => x.id === id);
+    const chat = s.dialogs.current();
+    const msg = chat.messages.find((x) => x.id === el.closest("article")?.dataset.id);
     switch (action) {
-      case "layout": {
-        s.agent = el.textContent === "С агентом";
-        s.side = true;
-        s.mobile = "center";
-        if (t && s.agent && (t.lastField || !t.sectionChosen)) t.section = "Параметры";
+      case "theme":
+        return setTheme(theme === "cobalt" ? "porcelain" : "cobalt");
+      case "layout":
+        return selectSection(el.textContent === "Агент");
+      case "expand-agent":
+        return selectSection(true);
+      case "context":
+        return chooseContext();
+      case "thread": {
+        const targetChat = s.dialogs.history().find((x) => x.id === el.dataset.id);
+        if (targetChat) s.dialogs.select(targetChat);
+        s.tree = false;
+        s.detail = null;
         render();
-        if (t?.lastField)
-          all("[data-field]")
-            .find((el) => el.dataset.field === t.lastField)
-            ?.focus();
+        $("[name=message]")?.focus();
         return;
       }
-      case "example":
-        chatFor(s, m.id).input = el.textContent;
+      case "new-chat":
+        s.dialogs.create();
+        s.detail = null;
+        s.tree = false;
+        s.chatSearch = "";
         render();
-        $("[name=message]").focus();
+        $("[name=message]")?.focus();
+        return;
+      case "prompt":
+      case "example":
+      case "suggest":
+        chat.input =
+          action === "prompt" ? el.textContent : action === "example" ? exampleChange : examples[1];
+        render();
+        $("[name=message]")?.focus();
         return;
       case "send":
-        return sendMessage(c);
-      case "chat-copy":
-        return guard(() => form("copy"));
+        return sendMessage();
+      case "latest":
+        chat.unread = false;
+        render();
+        scrollLatest(chat);
+        return;
+      case "detail":
+        s.detail = msg.id;
+        render();
+        $("[data-act=dismiss-detail]").focus();
+        return;
+      case "dismiss-detail":
+        return closeDetail();
+      case "open-result":
+        return openResult(chat, msg, el);
+      case "discuss":
+        if (!target || target.account_id !== chat.account) return notice("Поручение недоступно");
+        s.dialogs.bind(chat, id, el.dataset.vid);
+        render();
+        $("[name=message]")?.focus();
+        return;
+      case "edit-project":
+        return editProject(msg);
+      case "save-project":
+        return saveProject(chat, msg);
+      case "update-state": {
+        const source = linked(s, msg).m;
+        if (!source) return;
+        refreshObject(source).then(() => {
+          const fresh = linked(s, msg);
+          if (fresh.v && s.online) msg.snapshot = snapshot(s, fresh.m, fresh.v);
+          render();
+        });
+        return;
+      }
       case "apply":
-      case "reject": {
-        const msg = chatFor(s, m.id).messages.find((x) => x.id === el.closest("article").dataset.id);
-        if (!msg || msg.done || msg.applying) return;
-        if (action === "apply") return applyProposal(msg);
+      case "reject":
+        if (!msg || msg.done || msg.busy) return;
+        if (action === "apply") return applyProposal(chat, msg);
         msg.done = "Предложение отклонено";
         break;
-      }
+
       case "refresh":
         return request();
       case "mode":
@@ -613,11 +1025,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         return settings();
       case "tree":
         s.tree = !s.tree;
-        break;
+        render();
+        $(s.tree ? ".nav button" : "header [data-act=tree]")?.focus();
+        return;
       case "side":
-        if (small()) s.mobile = s.mobile === "rightPane" ? "center" : "rightPane";
-        else s.side = !s.side;
-        break;
+        if (small()) {
+          s.side = true;
+          s.mobile = s.mobile === "rightPane" ? "center" : "rightPane";
+        } else s.side = !s.side;
+        render();
+        $(
+          (small() ? s.mobile === "rightPane" : s.side) ? ".right [data-act=new-chat]" : ".show-chat",
+        )?.focus();
+        return;
       case "filter":
         s.filters = !s.filters;
         break;
@@ -638,7 +1058,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "tab": {
         const vid = action === "open" ? preferred(target).id : el.dataset.vid;
         if (id === s.mid && (!vid || vid === v.id)) {
-          if (action === "version" && s.agent) t.section = "Параметры";
+          if (action === "version") t.section = "Параметры";
           s.tree = false;
           break;
         }
@@ -659,6 +1079,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
             s.mid = [...s.tabs.keys()]
               .reverse()
               .find((x) => s.cards.some((y) => y.id === x && y.account_id === s.account));
+          s.dialogs.restore(context(s).m, context(s).v);
           render();
           request();
         };
@@ -670,8 +1091,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       }
       case "section":
         t.section = el.textContent;
-        t.lastField = null;
-        t.sectionChosen = true;
+        t.scroll = 0;
+        s.previousTab = null;
         break;
       case "clipboard":
         return navigator.clipboard.writeText(m.script).then(() => notice("Код скопирован"));
@@ -723,15 +1144,23 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   };
   root.studio = accept;
   accept(data, setTriggerValue);
-  if (!sessionStorage.getItem("tradeforge-notice")) {
+  let showNotice = true;
+  try {
+    showNotice = !sessionStorage.getItem("tradeforge-notice");
+    sessionStorage.setItem("tradeforge-notice", "1");
+  } catch {
+    /* Storage can be disabled by the browser. */
+  }
+  if (showNotice) {
     notice(
       "Учебный режим. Код не исполняется, заявки не отправляются. Данные хранятся до перезапуска Backend",
       true,
     );
-    sessionStorage.setItem("tradeforge-notice", "1");
   }
   const timer = setInterval(() => {
-    if (!ui.isConnected) clearInterval(timer);
-    else if (!pending) request();
+    if (!ui.isConnected) {
+      clearInterval(timer);
+      observer.disconnect();
+    } else if (!pending) request();
   }, 3000);
 }

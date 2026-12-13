@@ -107,7 +107,7 @@ function openCard(s, m, id) {
   s.account = m.account_id;
   s.mobile = "center";
   s.tree = false;
-  const t = s.tabs.get(m.id) || { section: "Алгоритм", log: "Журнал", only: false, pair: [] };
+  const t = s.tabs.get(m.id) || { section: "Параметры", log: "Журнал", only: false, pair: [] };
   if (id && t.vid !== id) {
     t.vid = id;
     t.buffer = null;
@@ -137,4 +137,72 @@ function initial(data) {
     online: false,
     settings: data,
   };
+}
+
+// An editor selection, a conversation and a sent message have distinct lifetimes.
+function conversations(s) {
+  const threads = new Map(),
+    latest = new Map(),
+    byAccount = new Map();
+  const key = (account, mid) => JSON.stringify([account, mid || null]);
+  function select(chat) {
+    byAccount.set(chat.account, chat.id);
+    latest.set(key(chat.account, chat.mid), chat.id);
+    return chat;
+  }
+  function bind(chat, mid, vid) {
+    const old = key(chat.account, chat.mid);
+    if (latest.get(old) === chat.id) latest.delete(old);
+    chat.mid = mid || null;
+    chat.vid = vid || null;
+    return select(chat);
+  }
+  function create(mid = null, vid = null) {
+    const chat = {
+      id: crypto.randomUUID(),
+      account: s.account,
+      mid,
+      vid,
+      input: "",
+      messages: [],
+      at: Date.now(),
+      waiting: false,
+    };
+    threads.set(chat.id, chat);
+    return select(chat);
+  }
+  function current() {
+    return threads.get(byAccount.get(s.account)) || create();
+  }
+  function restore(m, v) {
+    const chat =
+      threads.get(latest.get(key(s.account, m?.id))) ||
+      [...threads.values()].reverse().find((x) => x.account === s.account && x.mid === (m?.id || null));
+    if (!chat) return create(m?.id, v?.id);
+    return bind(chat, m?.id, v?.id);
+  }
+  function history() {
+    return [...threads.values()]
+      .filter((x) => x.account === s.account && x.messages.length)
+      .sort((a, b) => b.at - a.at);
+  }
+  return { create, current, bind, restore, select, history };
+}
+function linked(s, ref) {
+  const m = s.cards.find((x) => x.account_id === ref.account && x.id === ref.mid);
+  return { m, v: version(m, ref.vid) };
+}
+function preference(name, fallback) {
+  try {
+    return localStorage.getItem("tradeforge." + name) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function remember(name, value) {
+  try {
+    localStorage.setItem("tradeforge." + name, value);
+  } catch {
+    /* Session-only fallback */
+  }
 }

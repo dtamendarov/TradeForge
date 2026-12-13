@@ -10,3 +10,20 @@ __pycache__/
 .idea/
 .vscode/
 .streamlit/secrets.toml
+
+# Local credentials, private keys and certificates
+.envrc
+.secrets/
+secrets/
+.aws/
+.netrc
+.pypirc
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+id_rsa
+id_ed25519

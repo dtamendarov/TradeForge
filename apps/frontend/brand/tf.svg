@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="logo" viewBox="0 0 307 232" width="307" height="232" aria-hidden="true">
+  <path fill="var(--mint, #15B7A5)" d="M200 95H276.5a24 24 0 0 1 0 48H200Z"/>
+  <path fill="var(--mark, #2454CE)" d="M30 0H277.5a29.5 29.5 0 0 1 0 59H157Q131 59 131 85V201.5a30.5 30.5 0 0 1-61 0V59H30a29.5 29.5 0 0 1 0-59ZM151.5 100A31.5 31.5 0 0 1 183 68.5H215V200.25a31.75 31.75 0 0 1-63.5 0Z"/>
+</svg>

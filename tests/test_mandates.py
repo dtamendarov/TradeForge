@@ -380,3 +380,37 @@ def test_snapshot_and_older_parent(api):
     m = command(api, m, "replace", **owner(m))
     assert m["versions"][2]["changes"][0]["previous"] == "1"
     assert m["versions"][2]["state"]["next_buy"] == "402.00"
+
+
+def test_sdk_22_engine_switch_and_stop():
+    from adapters.mock.testing import Scenario
+    from packages.domain import SDKError
+
+    broker = Scenario()
+    api = TestClient(create_app(broker))
+    sdk = api.app.state.engine.sdk
+    m = running(api)
+    old = sdk.for_mandate(m["id"])
+    initial = old.place_order("a", "BUY", 310, 2)
+    m = command(api, clone(api, m), "validate")
+    m = command(api, m, "replace", **owner(m))
+    current = sdk.for_mandate(m["id"])
+    assert current.context.generation > old.context.generation
+    with pytest.raises(SDKError, match="права") as revoked:
+        old.place_order("late", "BUY", 310, 1)
+    assert revoked.value.code == "EXECUTION_CONTEXT_REVOKED"
+    broker.fill(initial.order_id, 1, 309)
+    assert len(current.list_trades(version_id=old.context.version_id)) == 1
+    second = current.place_order("b", "BUY", 310, 1)
+    broker.delay_cancel()
+    m = command(api, m, "cancel", expected=202)
+    assert m["versions"][-1]["status"] == "CANCELLING"
+    with pytest.raises(SDKError):
+        current.place_order("pending", "BUY", 310, 1)
+    broker.confirm(initial.order_id)
+    broker.confirm(second.order_id)
+    m = command(api, m, "cancel")
+    assert m["active_version_id"] is None
+    assert broker.calls["place_order"] == broker.calls["cancel_order"] == 2
+    assert current.get_balance("RUB").reserved == 0
+    assert not any("order" in path for path in api.get("/openapi.json").json()["paths"])

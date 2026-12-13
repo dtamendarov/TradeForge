@@ -12,6 +12,8 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install uv==0.9.18
       - run: uv sync --locked
+      - name: Trading SDK contract (standalone)
+        run: uv run --no-sync pytest -q tests/test_sdk.py
       - run: uv run --no-sync playwright install --with-deps chromium --only-shell
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .

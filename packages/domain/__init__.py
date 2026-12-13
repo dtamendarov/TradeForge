@@ -1,4 +1,5 @@
 from typing import NewType
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, PositiveInt
 
@@ -12,12 +13,39 @@ class Instrument(BaseModel):
     ticker: str
     name: str
     currency: str
-    lot_size: PositiveInt
+    lot_size: PositiveInt | None
 
 
-class InstrumentNotFound(Exception):
-    pass
+MESSAGES = {
+    "INSTRUMENT_NOT_FOUND": "Инструмент не найден.",
+    "ADAPTER_UNAVAILABLE": "Источник данных недоступен.",
+    "UNSUPPORTED_CAPABILITY": "Операция недоступна у адаптера.",
+    "INVALID_ORDER": "Проверьте направление, цену, валюту и объём.",
+    "INVALID_PRICE_STEP": "Цена не соответствует шагу инструмента.",
+    "BUDGET_BELOW_ONE_LOT": "Бюджета недостаточно для одного лота.",
+    "INSUFFICIENT_FUNDS": "Недостаточно свободных средств.",
+    "INSUFFICIENT_POSITION": "Недостаточно свободных бумаг.",
+    "MARKET_DATA_UNAVAILABLE": "Нет подтверждённых рыночных данных.",
+    "INVALID_TIME_RANGE": "Проверьте порядок дат и часовой пояс.",
+    "EXECUTION_CONTEXT_REVOKED": "Нет действующего права на операцию.",
+    "ORDER_NOT_FOUND": "Заявка не найдена.",
+    "IDEMPOTENCY_CONFLICT": "Клиентский код уже принадлежит другой команде.",
+    "ORDER_STATE_UNKNOWN": "Результат не подтверждён. Требуется сверка.",
+}
 
 
-class AdapterUnavailable(Exception):
-    pass
+class SDKError(Exception):
+    def __init__(self, code: str):
+        self.code = code
+        self.operation_id = str(uuid4())
+        super().__init__(MESSAGES[code])
+
+
+class InstrumentNotFound(SDKError):
+    def __init__(self, *args):
+        super().__init__("INSTRUMENT_NOT_FOUND")
+
+
+class AdapterUnavailable(SDKError):
+    def __init__(self, *args):
+        super().__init__("ADAPTER_UNAVAILABLE")

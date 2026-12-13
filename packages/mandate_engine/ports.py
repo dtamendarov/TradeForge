@@ -9,6 +9,7 @@ class Store(Protocol):
     lock: RLock
     mandates: dict[UUID, Mandate]
     owners: dict[Key, tuple[UUID, UUID]]
+    generations: dict[Key, int]
     busy: set[Key]
     events: list[Event]
 
@@ -18,6 +19,7 @@ class MemoryStore:
         self.lock = RLock()
         self.mandates = {}
         self.owners = {}
+        self.generations = {}
         self.busy = set()
         self.events = []
 

@@ -286,6 +286,7 @@ class Engine:
             m.active_version_id = vid
             v.started_at = instant
             v.phase, v.state = state.phase, state.state
+            self.db.generations[m.key] = self.db.generations.get(m.key, 0) + 1
             self.db.owners[m.key] = (mid, vid)
             self._record(m, v, "activate", status=Status.RUNNING, actor="system", **links)
             self._touch(m)
@@ -315,6 +316,8 @@ class Engine:
             self._touch(m)
         try:
             stopped = self.runtime.stop(vid)
+            if stopped is True and self.sdk.authority is not None:
+                stopped = not self.sdk.cancel_mandate(mid).unsettled
         except Exception:  # noqa: BLE001 - any executor failure leaves ownership pending
             stopped = False
         with self.db.lock:

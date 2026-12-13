@@ -19,6 +19,53 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   const modal = document.createElement("dialog");
   root.append(modal);
   const ask = (q) => modal.querySelector(q);
+  const themes = ["porcelain", "cobalt"];
+  function themePreference(value) {
+    for (const storage of ["localStorage", "sessionStorage"]) {
+      try {
+        if (value) window[storage].setItem("tradeforge.theme", value);
+        return window[storage].getItem("tradeforge.theme");
+      } catch {
+        // The current component still holds the choice if both stores are blocked.
+      }
+    }
+  }
+  const savedTheme = themePreference();
+  let theme = themes.includes(savedTheme)
+    ? savedTheme
+    : window.matchMedia?.("(prefers-color-scheme: dark)")?.matches
+      ? "cobalt"
+      : "porcelain";
+  function themeAction() {
+    return theme === "cobalt" ? "Включить светлую тему" : "Включить тёмную тему";
+  }
+  function appearance() {
+    return `<fieldset class="appearance"><legend>Оформление</legend>${themes
+      .map(
+        (id) => `<label>
+    <input type="radio" name="theme" value="${id}" ${theme === id ? "checked" : ""}>
+    <span class="swatches" data-palette="${id}" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+    ${id === "cobalt" ? "Cobalt · тёмная" : "Porcelain · светлая"}</label>`,
+      )
+      .join("")}</fieldset>`;
+  }
+  function setTheme(id, persist = true) {
+    theme = id;
+    if (persist) themePreference(id);
+    const host = root.host || root;
+    host.dataset.palette = id;
+    document.documentElement.dataset.tradeforge = id;
+    const toggle = $('[data-act="theme"]');
+    if (toggle) {
+      toggle.title = themeAction();
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.innerHTML = icon(theme === "cobalt" ? "sun" : "moon");
+    }
+    for (const input of modal.querySelectorAll('input[name="theme"]'))
+      input.checked = input.value === theme;
+  }
+  setTheme(theme, false);
+
   let trigger = setTriggerValue,
     pending = null,
     noticeTimer;
@@ -147,10 +194,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       ? dot("RUNNING") + "Подключено"
       : `Нет связи · Устарело ${s.last ? time(s, s.last) : ""} ${btn("refresh", "Повторить", "box")}`;
     const empty = !s.cards.some((x) => x.account_id === s.account);
-    ui.innerHTML = `<header class="row">${ib("tree", "menu", s.agent ? "История диалогов" : "Поручения", "small-screen")}<div class="brand">${logo}<b>TradeForge</b></div>
+    ui.innerHTML = `<header class="row">${ib("tree", "menu", s.agent ? "История диалогов" : "Поручения", "small-screen")}<div class="brand" role="img" aria-label="TradeForge">${logo}<b>TradeForge</b></div>
   <div class="layout">${switcher(["Студия", "Агент"], s.agent ? "Агент" : "Студия", "layout")}</div>
   <label class="account">Счёт ${choice("account", "Счёт", accounts(s), s.account)}</label><i></i>
-  ${btn("mode", "Учебный режим", "mode")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}</header>
+  <span class="agent-indicator">${s.demo ? "Демо-агент" : "Агент не подключён"}</span>${btn("mode", "Учебный режим", "mode")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
   <div class="workspace">
   ${
     s.agent
@@ -736,6 +783,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           last: "Обновлено",
         },
       ) +
+        appearance() +
         "<label>Часовой пояс" +
         choice(
           "tz",
@@ -753,6 +801,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         details({ health: s.health, version: s.version }) +
         btn("dismiss", "Готово", "box"),
     );
+    ask(".appearance").onchange = (e) => setTheme(e.target.value);
     ask("[name=demo]").onchange = (e) => {
       s.demo = e.target.checked;
       render();
@@ -887,6 +936,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const chat = s.dialogs.current();
     const msg = chat.messages.find((x) => x.id === el.closest("article")?.dataset.id);
     switch (action) {
+      case "theme":
+        return setTheme(theme === "cobalt" ? "porcelain" : "cobalt");
       case "layout":
         return selectSection(el.textContent === "Агент");
       case "expand-agent":
@@ -1093,12 +1144,18 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   };
   root.studio = accept;
   accept(data, setTriggerValue);
-  if (!sessionStorage.getItem("tradeforge-notice")) {
+  let showNotice = true;
+  try {
+    showNotice = !sessionStorage.getItem("tradeforge-notice");
+    sessionStorage.setItem("tradeforge-notice", "1");
+  } catch {
+    /* Storage can be disabled by the browser. */
+  }
+  if (showNotice) {
     notice(
       "Учебный режим. Код не исполняется, заявки не отправляются. Данные хранятся до перезапуска Backend",
       true,
     );
-    sessionStorage.setItem("tradeforge-notice", "1");
   }
   const timer = setInterval(() => {
     if (!ui.isConnected) {

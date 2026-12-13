@@ -1,6 +1,6 @@
 [project]
 name = "tradeforge"
-version = "0.2.2"
+version = "0.2.3"
 license = "LicenseRef-Proprietary"
 license-files = ["LICENSE"]
 requires-python = "==3.12.*"

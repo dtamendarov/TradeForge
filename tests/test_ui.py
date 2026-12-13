@@ -454,3 +454,121 @@ def test_layout(page):
         click(page, "Закрыть сравнение")
         expect(page.locator("[data-act=detail]")).to_be_focused()
         click(page, "Студия")
+
+
+def test_theme_selection(page):
+    ui = page.locator("#studio")
+    toggle = page.locator(".theme-toggle")
+    expect(ui).to_have_css("background-color", "rgb(250, 251, 254)")
+    expect(page.locator(".brand .logo")).to_have_css("height", "27px")
+    expect(page.locator(".brand .logo path").last).to_have_css("fill", "rgb(36, 84, 206)")
+    toggle.focus()
+    toggle.press("Enter")
+    expect(toggle).to_be_focused()
+    expect(toggle).to_have_accessible_name("Включить светлую тему")
+    expect(ui).to_have_css("background-color", "rgb(11, 25, 59)")
+    expect(page.locator(".brand .logo path").last).to_have_css("fill", "rgb(181, 204, 255)")
+    click(page, "Настройки")
+    expect(page.locator("dialog [value=cobalt]")).to_be_checked()
+    expect(page.locator("dialog")).to_have_css("background-color", "rgb(17, 40, 90)")
+    click(page, "Готово")
+    click(page, "Агент")
+    page.reload()
+    expect(ui).to_have_css("background-color", "rgb(11, 25, 59)")
+    expect(page.locator(".layout .on")).to_have_text("Агент")
+    click(page, "Настройки")
+    page.locator("dialog [value=porcelain]").check()
+    expect(page.locator("dialog")).to_have_css("background-color", "rgb(238, 243, 252)")
+    click(page, "Готово")
+    expect(toggle).to_have_accessible_name("Включить тёмную тему")
+    assert page.evaluate("localStorage.getItem('tradeforge.theme')") == "porcelain"
+    other = page.context.browser.new_page(color_scheme="dark")
+    other.goto(STUDIO)
+    expect(other.locator("#studio")).to_have_css("background-color", "rgb(11, 25, 59)")
+    assert other.evaluate("localStorage.getItem('tradeforge.theme')") is None
+    other.evaluate("localStorage.setItem('tradeforge.theme','unknown')")
+    other.reload()
+    expect(other.locator("#studio")).to_have_css("background-color", "rgb(11, 25, 59)")
+    other.close()
+
+
+def test_theme_blocked_storage(page):
+    page.add_init_script("""Object.defineProperty(window,"localStorage",{
+      get(){throw new DOMException("Blocked","SecurityError")}
+    })""")
+    page.reload()
+    click(page, "Включить тёмную тему")
+    click(page, "Агент")
+    expect(page.locator("#studio")).to_have_css("background-color", "rgb(11, 25, 59)")
+    page.reload()
+    expect(page.locator("#studio")).to_have_css("background-color", "rgb(11, 25, 59)")
+
+
+def test_theme_preserves_edit_and_confirmation(page):
+    card = create(page)
+    url = API + "/api/v1/mandates/" + card["id"]
+    click(page, "Проверить версию")
+    click(page, "Запустить")
+    click(page, "Создать версию")
+    click(page, "Проверить версию")
+    click(page, "Перевести в работу")
+    click(page, "Заменить v1 на v2")
+    click(page, "Создать версию")
+    expect(page.locator(".headline")).to_contain_text("v3 · Черновик")
+    original = httpx.get(url).json()
+    demo(page)
+    page.locator("[data-field=step]").fill("0,3")
+    page.locator("[name=message]").fill("Проверь параметры")
+    click(page, "Свернуть")
+    click(page, "Включить тёмную тему")
+    expect(page.locator(".right")).to_be_hidden()
+    click(page, "Открыть чат")
+    click(page, "Включить светлую тему")
+    click(page, "Агент")
+    expect(page.locator("[name=message]")).to_have_value("Проверь параметры")
+    expect(page.locator(".scope")).to_contain_text("v3")
+    expect(page.locator("article")).to_have_count(0)
+    click(page, "Студия")
+    expect(page.locator("[data-field=step]")).to_have_value("0,3")
+    expect(page.locator(".headline")).to_contain_text("v2 · В работе")
+    expect(page.locator(".headline")).to_contain_text("v3 · Черновик")
+    assert httpx.get(url).json() == original
+    click(page, "Проверить версию")
+    click(page, "Перевести в работу")
+    expect(page.locator("dialog")).to_contain_text("Подтверждение замены")
+    before = httpx.get(url).json()
+    # Exercise the same handlers while the native modal blocks ordinary clicks.
+    page.locator(".theme-toggle").evaluate("el=>el.click()")
+    page.locator("header [data-act=refresh]").evaluate("el=>el.click()")
+    expect(page.locator("dialog")).to_have_css("background-color", "rgb(17, 40, 90)")
+    click(page, "Оставить текущее")
+    assert httpx.get(url).json() == before
+    page.locator(".branch", has_text="В работе").first.click()
+    click(page, "Отменить исполнение")
+    click(page, "Подтвердить отмену")
+    expect(page.locator(".headline")).to_contain_text("Отменена")
+
+
+def test_theme_offline_and_validation(page):
+    create(page)
+    page.locator("[data-field=step]").fill("21")
+    click(page, "Проверить версию")
+    field_error = page.locator(".parameter .error").first
+    expect(field_error).to_contain_text("Максимум")
+    for color in ("rgb(180, 35, 60)", "rgb(255, 164, 174)"):
+        expect(field_error).to_have_css("color", color)
+        page.locator(".theme-toggle").click()
+    # Supply the same offline snapshot as the gateway without stopping the shared test server.
+    page.locator("#studio").evaluate("""el=>{
+      const root=el.getRootNode()
+      window.commands=[]
+      root.studio({online:false},(_,command)=>window.commands.push(command.action))
+    }""")
+    for color in ("rgb(180, 35, 60)", "rgb(255, 164, 174)"):
+        expect(page.locator(".connection")).to_contain_text("Нет связи")
+        expect(page.locator(".connection")).to_have_css("color", color)
+        expect(page.locator("#chat")).to_contain_text("Агент не подключён")
+        expect(page.locator(".commands .primary")).to_be_disabled()
+        expect(page.locator("[name=message]")).to_be_disabled()
+        page.locator(".theme-toggle").click()
+    assert set(page.evaluate("window.commands")) <= {"refresh"}

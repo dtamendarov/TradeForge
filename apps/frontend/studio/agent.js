@@ -282,7 +282,7 @@ function conversation(s, chat) {
   const history = chat.messages
     .map(
       (msg) => `<article data-id="${msg.id}" class="${msg.role}">
- ${msg.role === "assistant" ? '<div class="avatar">' + logo + "</div>" : ""}
+ ${msg.role === "assistant" ? '<div class="avatar" role="img" aria-label="Агент">' + logo + "</div>" : ""}
  <div class="bubble">${msg.label ? `<small class="source">${esc(msg.label)}</small>` : ""}<div class="plain">${esc(msg.text)}</div>${msg.role === "assistant" ? resultBody(s, msg) : ""}<small class="stamp">${time(s, msg.at).slice(0, 5)}</small></div>
  </article>`,
     )

@@ -151,3 +151,172 @@ def test_connectivity():
         assert not exchange(client, {}, set())["online"]
         online = True
         assert exchange(client, {}, set())["online"]
+
+
+def demo(page):
+    click(page, "С агентом")
+    expect(page.locator("#chat")).to_contain_text("Агент не подключён")
+    click(page, "Настройки")
+    page.locator("dialog [name=demo]").check()
+    click(page, "Готово")
+
+
+MESSAGE = "Уменьши шаг покупки до 0,3%. Стоп оставь прежним"
+
+
+def send(page):
+    box = page.locator("[name=message]")
+    box.fill(MESSAGE)
+    box.press("Enter")
+
+
+def test_agent(page):
+    card = create(page)
+    url = API + "/api/v1/mandates/" + card["id"]
+    click(page, "Проверить версию")
+    click(page, "Запустить")
+    click(page, "Создать версию")
+    click(page, "Проверить версию")
+    click(page, "Перевести в работу")
+    click(page, "Заменить v1 на v2")
+    expect(page.locator(".headline")).to_contain_text("v2 · В работе")
+    demo(page)
+    before = httpx.get(url).json()
+    send(page)
+    click(page, "Отклонить")
+    assert httpx.get(url).json() == before
+    send(page)
+    click(page, "Применить к черновику")
+    expect(page.locator("#chat")).to_contain_text("Изменения сохранены в v3")
+    result = httpx.get(url).json()
+    assert (
+        len(result["versions"]) == 3 and result["active_version_id"] == before["active_version_id"]
+    )
+    assert result["versions"][-1]["parameters"] == {"step": "0.3", "stop": "1"}
+    expect(page.locator(".parameter.changed")).to_have_count(1)
+    step = page.locator("[data-field=step]")
+    step.fill("0,5")
+    click(page, "Сохранить")
+    expect(page.locator(".dirty")).to_be_empty()
+    send(page)
+    page.locator(".apply").evaluate("el=>{el.click();el.click()}")
+    expect(page.locator(".apply")).to_have_count(0)
+    assert len(httpx.get(url).json()["versions"]) == 3
+    page.locator(".branch", has_text="В работе").first.click()
+    click(page, "Отменить исполнение")
+    click(page, "Подтвердить отмену")
+    expect(page.locator(".headline")).to_contain_text("v2 · Отменена")
+
+
+def test_shared_buffer(page):
+    m = create(page)
+    step = page.locator("[data-field=step]")
+    step.fill("0,30")
+    demo(page)
+    expect(step).to_have_value("0,30")
+    box = page.locator("[name=message]")
+    box.fill("Первый")
+    box.press("Shift+Enter")
+    box.press_sequentially("test")
+    page.wait_for_timeout(6600)
+    expect(box).to_be_focused()
+    expect(box).to_have_value("Первый\ntest")
+    click(page, "Студия")
+    expect(step).to_have_value("0,30")
+    click(page, "С агентом")
+    expect(box).to_have_value("Первый\ntest")
+    assert httpx.get(API + "/api/v1/mandates/" + m["id"]).json() == m
+
+
+def test_context(page):
+    m = create(page)
+    other = create(page)
+    demo(page)
+    send(page)
+    page.locator(".tab", has_text=m["id"][:4]).locator("button").first.click()
+    expect(page.locator(".identity")).to_contain_text(m["name"])
+    page.wait_for_timeout(850)
+    expect(page.locator("#chat .proposal")).to_have_count(0)
+    page.locator(".tab", has_text=other["id"][:4]).locator("button").first.click()
+    expect(page.locator("#chat .proposal")).to_have_count(1)
+    url = API + "/api/v1/mandates/" + other["id"]
+    httpx.patch(
+        url, json={"revision": other["revision"], "description": "Правка"}
+    ).raise_for_status()
+    click(page, "Обновить")
+    expect(page.locator("#chat")).to_contain_text("Сравните предложение заново")
+    expect(page.locator(".apply")).to_have_count(0)
+
+
+def test_proposal_validation(page):
+    from pathlib import Path
+
+    root = Path("apps/frontend/studio")
+    source = (root / "model.js").read_text() + (root / "agent.js").read_text()
+    result = page.evaluate(
+        "()=>{"
+        + source
+        + """
+    const param={key:'step',type:'percent',minimum:'0.01',maximum:'20'}
+    const m={id:'a',account_id:'x',revision:2,versions:[{id:'v',parameters:{step:'0.5'}}],parameter_schema:[param]}
+    const change={key:'step',previous:'0.5',next:'0.3'}
+    const check=changes=>validateProposal({mid:'a',account:'x',revision:2,vid:'v',changes},m)
+    return [equal(param,'0.30','0.3'),check([change]),check([change,{...change,key:'bad'}]),
+            check([change,change]),check([{...change,next:'21'}]),check([{...change,next:0.3}])]
+    }"""
+    )
+    assert result[:2] == [True, ""] and all(result[2:])
+
+
+def test_retry_existing_candidate(page):
+    """Mount the actual component with a test transport that fails one PATCH."""
+    from pathlib import Path
+
+    from apps.frontend.mandates import TEMPLATE
+
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+    )
+    sandbox = page
+    sandbox.goto(STUDIO + "/_stcore/health")
+    sandbox.evaluate(
+        """async ({source,template})=>{
+      const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+      const host=document.createElement("section")
+      document.body.replaceChildren(host)
+      const parentElement=host.attachShadow({mode:"open"})
+      const card={...template,id:"m",account_id:"a",ticker:"DEMO",revision:1,active_version_id:"v2",
+        versions:[{version:2,id:"v2",status:"RUNNING",parameters:{step:"0.5",stop:"1"},issues:{}}]}
+      const calls=[]
+      window.calls=calls
+      function deliver(command={},reply){
+        const data={id:command.id,online:true,accounts:["a"],instruments:[],cards:[structuredClone(card)],
+          version:{version:"test"},health:{adapter:"mock"},mid:"m",events:[],template,reply}
+        module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
+          if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
+          calls.push([cmd.action,cmd.vid])
+          if(cmd.action==="versions"){
+            card.versions.push({...card.versions[0],id:"v3",status:"DRAFT",version:3})
+            card.revision++
+          }else if(calls.length===2){
+            return queueMicrotask(()=>deliver(cmd,{ok:false,status:503,data:{message:"Сбой сохранения"}}))
+          }else{
+            card.versions[1].parameters=cmd.body.parameters
+            card.revision++
+          }
+          queueMicrotask(()=>deliver(cmd,{ok:true,data:structuredClone(card)}))
+        }})
+      }
+      deliver()
+    }""",
+        {"source": source, "template": TEMPLATE},
+    )
+    demo(sandbox)
+    send(sandbox)
+    click(sandbox, "Применить к черновику")
+    expect(sandbox.locator(".headline")).to_contain_text("v3 · Черновик")
+    click(sandbox, "Повторить сохранение")
+    expect(sandbox.locator(".receipt")).to_contain_text("сохранены в v3")
+    assert sandbox.evaluate("window.calls") == [["versions", "v2"], ["save", "v3"], ["save", "v3"]]
+    sandbox.close()

@@ -255,11 +255,14 @@ function parameters(s, c, table = false) {
         .filter(Boolean)
         .join(" ");
       return `<div class="parameter ${changed ? "changed" : ""}"><div class="paramname">${esc(p.name)}${p.required ? " *" : ""}<small>${esc(limit + (limit ? " " + p.unit : ""))}</small></div>
- ${base && (changed || table) ? `<span class="before">Было ${esc(show(p, before))}</span>` : ""}
- <div>${field(p, b, read)}<small class="error">${esc(b.errors[p.key] || v.issues[p.key])}</small></div></div>`;
+ ${base && (changed || table) ? `<span class="before"><span>Было </span>${esc(show(p, before))}</span>` : ""}
+ <div class="after">${table ? "<span>Стало</span>" : ""}${field(p, b, read)}<small class="error">${esc(b.errors[p.key] || v.issues[p.key])}</small></div></div>`;
     })
     .join("");
-  return `<div class="scroll fields" id="fields">${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
+  const header = table
+    ? `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`
+    : "";
+  return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
  ${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;
 }

@@ -30,7 +30,9 @@ data.update(template=TEMPLATE, accounts=ACCOUNTS, instruments=INSTRUMENTS, label
 st.html(
     "<style>header[data-testid='stHeader']{display:none} .stMainBlockContainer{padding:0!important;max-width:none!important}</style>"
 )
-script = "\n".join((assets / name).read_text() for name in ("model.js", "view.js", "studio.js"))
+script = "\n".join(
+    (assets / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+)
 component((assets / "studio.css").read_text(), script)(
     key="studio", data=data, on_request_change=receive
 )

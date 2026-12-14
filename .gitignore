@@ -28,3 +28,10 @@ secrets/
 *.jks
 id_rsa
 id_ed25519
+
+.tradeforge/
+*.sqlite*
+*.db
+*.db-*
+*.bak
+*.backup

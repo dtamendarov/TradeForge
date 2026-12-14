@@ -49,6 +49,12 @@ class Share(TradingInstrument):
 
 
 class TInvest:
+    adapter_id = "t_invest"
+
+    @property
+    def identity(self):
+        return {"sandbox": self.sandbox}
+
     def __init__(self, sandbox, token, transport=Transport):
         self.sandbox = sandbox
         self.address = ENDPOINTS[sandbox]
@@ -57,6 +63,7 @@ class TInvest:
         self._channel = transport(self.address)
         self._token = token
         self._orders = {}
+        self.executions = {}
         self.accounts = {}
         self.balances = {}
 
@@ -281,6 +288,22 @@ class TInvest:
                 "reason": "Брокер отклонил заявку" if state == Status.REJECTED else None,
             }
         )
+        trades = self.executions.setdefault(order.client_id, {})
+        for stage in getattr(row, "stages", ()):
+            if (
+                stage.trade_id
+                and stage.HasField("execution_time")
+                and stage.HasField("price")
+                and stage.quantity > 0
+            ):
+                trades[stage.trade_id] = {
+                    "execution_id": stage.trade_id,
+                    "lots": stage.quantity,
+                    "price": str(decimal(stage.price)),
+                    "currency": stage.price.currency.upper(),
+                    "at": instant(stage.execution_time).isoformat(),
+                    "commission": None,
+                }
         self._orders[order.order_id] = updated
         return updated
 

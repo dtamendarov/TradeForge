@@ -27,6 +27,10 @@ class Engine:
         return self.db.mandates[mid]
 
     def _guard(self, m, revision):
+        if any(v.snapshot_schema != 1 for v in m.versions):
+            raise Problem(
+                "INVALID_TRANSITION", "Несовместимая схема состояния. Доступен только просмотр."
+            )
         if m.key in self.db.busy:
             raise Problem(
                 "SWITCH_IN_PROGRESS", "Операция на этом счёте и инструменте ещё не завершена"
@@ -61,7 +65,13 @@ class Engine:
 
     def read(self, mid):
         with self.db.lock:
-            return self._get(mid).model_copy(deep=True)
+            m = self._get(mid).model_copy(deep=True)
+            for v in m.versions:
+                if v.status == Status.READY and not m.template_id:
+                    v.can_start = m.key not in self.db.owners
+                    if not v.can_start:
+                        v.blocked_reason = "Инструмент занят. Требуется подтверждение замены."
+            return m
 
     def listing(self, account_id=None, instrument_id=None, status=None):
         with self.db.lock:
@@ -291,6 +301,7 @@ class Engine:
             self._record(m, v, "activate", status=Status.RUNNING, actor="system", **links)
             self._touch(m)
             self.db.busy.remove(m.key)
+            self.db.commit()
             return self.read(mid)
 
     def _finish(self, m, v, status, reason, instant, **links):
@@ -359,4 +370,5 @@ class Engine:
                 )
             else:
                 self._record(m, v, "state", actor="system")
+            self.db.commit()
             return True

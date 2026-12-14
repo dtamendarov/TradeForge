@@ -113,16 +113,17 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (pending) {
       if (action === "refresh") return Promise.resolve();
       if (pending.writing) return Promise.resolve();
-      const sid = s.broker?.session_id;
+      const sid = s.broker?.session_id,
+        account = s.account;
       return pending.done.then(() =>
-        sid === s.broker?.session_id ? request(action, body, m, v) : undefined,
+        sid === s.broker?.session_id && account === s.account ? request(action, body, m, v) : undefined,
       );
     }
     if (!s.online && action !== "refresh") return Promise.resolve();
     const id = crypto.randomUUID();
     let resolve;
     const done = new Promise((r) => (resolve = r));
-    pending = { id, done, resolve, writing: action !== "refresh" };
+    pending = { id, done, resolve, action, writing: action !== "refresh" };
     lock();
     trigger("request", { action, id, body, sid: s.broker?.session_id, mid: m?.id, vid: v?.id });
     return done;
@@ -134,12 +135,27 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const changed = s.online !== d.online || !s.initialized;
     s.online = d.online;
     let redraw = changed;
+    if (!d.online && d.broker?.error) {
+      s.cards = [];
+      s.mid = null;
+      s.events = {};
+      s.tabs.clear();
+      s.dialogs = conversations(s);
+      modal.close();
+      s.broker = d.broker;
+      notice(d.broker.error, true);
+      redraw = true;
+    }
     if (d.online) {
       s.last = new Date();
       redraw ||= s.version?.version !== d.version.version || s.health?.adapter !== d.health.adapter;
       s.health = d.health;
       s.version = d.version;
-      const switched = s.broker?.session_id !== d.broker?.session_id;
+      const accountChanged =
+        d.broker?.connected &&
+        d.broker.selected_account &&
+        s.broker?.selected_account !== d.broker.selected_account;
+      const switched = s.broker?.session_id !== d.broker?.session_id || accountChanged;
       redraw ||= JSON.stringify(s.broker) !== JSON.stringify(d.broker);
       s.brokerChanged = switched;
       s.broker = d.broker;
@@ -147,10 +163,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       s.settings = { ...d, accounts: s.broker?.connected ? Object.keys(brokerNames) : d.accounts };
       if (switched) {
         s.demo = false;
-        s.account = s.settings.accounts[0];
+        s.account = s.broker?.connected ? s.broker.selected_account || "" : s.settings.accounts[0];
         s.filter = s.search = "";
         if (s.broker?.error) notice(s.broker.error, true);
-        if (s.broker?.connected && !job?.writing) queueMicrotask(loadAccount);
       }
       const missing = s.cards.some((m) => !d.cards.some((x) => x.id === m.id));
       if (missing || switched) {
@@ -161,8 +176,12 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         s.mid = null;
         s.events = {};
         s.expanded.clear();
-        modal.close();
-        if (!switched) notice("Данные очищены после перезапуска Backend.", true);
+        if (
+          job?.action !== "broker-account" &&
+          job?.action !== "broker-open" &&
+          job?.action !== "broker-deposit"
+        )
+          modal.close();
       }
       redraw ||= JSON.stringify(s.cards) !== JSON.stringify(d.cards);
       s.cards = d.cards;
@@ -171,7 +190,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           redraw = true;
         s.events[d.mid] = d.events;
       }
-      if (!s.initialized && s.cards.length) {
+      if ((!s.initialized || switched) && s.cards.length) {
         const first = s.cards.find((x) => x.account_id === s.account) || s.cards[0];
         openCard(s, first);
         if (!s.agent) s.dialogs.restore(first, preferred(first));
@@ -801,6 +820,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         `<p>Не подключено</p>
         <label class="demo"><input name="sandbox" type="checkbox" checked>Песочница (Sandbox)</label>
         <div class="brokerCard" id="destination"></div>
+        <p class="muted">Новый токен открывает отдельный профиль. После перевыпуска или отзыва токена прежняя история может стать недоступна.</p>
         <label>Токен<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
         ${btn("connect", "", "primary write")}`,
         async () => {
@@ -817,8 +837,6 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           if (s.broker.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
             return notice("Подключение изменилось. Проверьте среду.", true);
           brokerPanel();
-          await loadAccount();
-          if (modal.open && ask("[data-act=disconnect]")) brokerPanel();
         },
       );
       const toggle = ask("[name=sandbox]");
@@ -849,7 +867,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           ? `<label>Счёт${choice("brokerAccount", "Выбор счёта", accounts(s), s.account)}</label>
       ${balanceView(s, x)}${list("Ранее отправленные", x?.recovered)}${list("Внешние заявки", x?.external)}
       ${btn("reload", "Обновить счёт", "box write")}`
-          : "<p>Нет открытых счетов</p>"
+          : s.settings.accounts.length
+            ? `<label>Счёт${choice("brokerAccount", "Выбор счёта", accounts(s), s.account)}</label>`
+            : "<p>Нет доступных счетов</p>"
       }
       ${b.sandbox ? btn("open", "Создать учебный счёт", "box write") + (s.account ? `<div class="row wrap funding"><label>Сумма, ₽<input name="amount" inputmode="decimal" placeholder="0,00"></label>${btn("deposit", "Пополнить", "primary write")}</div>` : "") : ""}
       ${btn("disconnect", "Отключить", "box danger write")}${btn("dismiss", "Готово", "box")}`,
@@ -858,7 +878,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         if (act === "open") {
           const r = await brokerCall("open");
           if (fail(r)) return;
-          return chooseAccount(r.data.account_id, true);
+          return brokerPanel();
         }
         if (act === "deposit") {
           const amount = normalized(ask("[name=amount]").value);
@@ -872,7 +892,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         if (modal.open && ask("[data-act=disconnect]") && !ask(".error").textContent) brokerPanel();
       },
     );
-    if (s.account) ask("[name=brokerAccount]").onchange = (e) => chooseAccount(e.target.value, true);
+    if (ask("[name=brokerAccount]"))
+      ask("[name=brokerAccount]").onchange = (e) => chooseAccount(e.target.value, true);
   }
   async function disconnect(keep_orders) {
     const r = await brokerCall("disconnect", { keep_orders });
@@ -978,7 +999,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       "Подтверждение покупки",
       `<strong>T‑Invest · ${environment(s.broker)}</strong>
       <p>${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
-      ${summaryBuy(v.execution.preview)}
+      ${summaryBuy({ ...v.execution.preview, available: s.broker.snapshots[s.account]?.available ?? v.execution.preview.available })}
+      ${v.version > 1 ? "<p>Новая лимитная покупка создаст отдельную заявку на указанный объём.</p>" : ""}
       ${s.broker.sandbox ? "" : "<p>Будет отправлена заявка на реальные средства.</p>"}
       ${btn("dismiss", "Отказаться", "box")}${btn("buy", "Подтвердить покупку", "primary write")}`,
       () => mutate("start", { confirmation: v.execution.confirmation }, c),
@@ -987,6 +1009,18 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
 
   function chooseAccount(id, panel = false) {
     guard(async () => {
+      if (s.broker?.connected) {
+        if (!id) return;
+        const r = await brokerCall("account", { account_id: id, defer_reconciliation: true });
+        if (fail(r)) {
+          const field = ask("[name=brokerAccount]");
+          if (field) field.value = s.account;
+          return;
+        }
+        if (panel && modal.open) brokerPanel();
+        render();
+        return;
+      }
       s.editors.set(s.account, s.mid);
       s.account = id;
       s.tree = false;
@@ -999,10 +1033,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       if (card) openCard(s, card);
       if (!s.agent) s.dialogs.restore(card, context(s).v);
       render();
-      if (s.broker?.connected) {
-        await loadAccount();
-        if (panel && modal.open && !ask(".error").textContent) brokerPanel();
-      } else request();
+      request();
     });
   }
   function settings() {
@@ -1249,7 +1280,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "mode":
         return dialog(
           "Учебный режим",
-          "<p>Код поручения не исполняется, заявки брокеру не отправляются. Данные в памяти очищаются при перезапуске Backend.</p><p>Сгенерированные алгоритмы могут содержать ошибки. Проверяйте их до запуска. Для автоматизированной торговли рекомендуется отдельный брокерский счёт.</p>",
+          "<p>Код поручения не исполняется, заявки брокеру не отправляются. Поручения сохраняются в локальной базе. После перезапуска исполнение не возобновляется.</p><p>Сгенерированные алгоритмы могут содержать ошибки. Проверяйте их до запуска. Для автоматизированной торговли рекомендуется отдельный брокерский счёт.</p>",
         );
       case "tools":
         return tools();
@@ -1363,7 +1394,15 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "start":
         if (m.template_id) return confirmBuy(c);
         return a ? replace(c, m) : mutate("start", {}, c);
+      case "reconcile":
+        return mutate("reconcile", {}, c);
       case "cancel":
+        if (v.status === "INTERRUPTED")
+          return dialog(
+            "Отменить заявку?",
+            `<p>${esc(m.ticker)} · v${v.version} · Остаток ${v.execution.remaining_lots} лот. Уже купленные акции останутся на счёте.</p>${btn("dismiss", "Назад", "box")}${btn("yes", "Подтвердить отмену", "danger box write")}`,
+            () => mutate("cancel", { confirmed: true }, c),
+          );
         return dialog(
           "Отменить исполнение?",
           `<p>Будет остановлена версия v${v.version} · ${esc(m.ticker)} · ${esc(m.name)}.</p><div class="row wrap">${btn("dismiss", "Оставить текущее", "box")}${btn("yes", "Подтвердить отмену", "danger box write")}</div>`,
@@ -1386,7 +1425,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   }
   if (showNotice && !s.broker?.connected) {
     notice(
-      "Учебный режим. Код не исполняется, заявки не отправляются. Данные хранятся до перезапуска Backend",
+      "Учебный режим. Код не исполняется, заявки не отправляются. Поручения сохраняются локально",
       true,
     );
   }

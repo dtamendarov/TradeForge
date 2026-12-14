@@ -40,6 +40,7 @@ class Status(StrEnum):
     STARTING = "STARTING"
     RUNNING = "RUNNING"
     CANCELLING = "CANCELLING"
+    INTERRUPTED = "INTERRUPTED"
     CANCELLED = "CANCELLED"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -167,7 +168,30 @@ class Change(BaseModel):
 
 
 class MandateVersion(MandateState):
-    execution: dict | None = None
+    execution: dict | None = Field(
+        default=None,
+        description="Проверка и сверка собственной лимитной заявки",
+        json_schema_extra={
+            "properties": {
+                "client_id": {"type": "string", "format": "uuid"},
+                "external_id": {"type": ["string", "null"]},
+                "status": {"type": "string"},
+                "uncertain": {"type": "boolean"},
+                "filled_lots": {"type": "integer"},
+                "remaining_lots": {"type": "integer"},
+                "checked_at": {"type": "string", "format": "date-time"},
+                "cancel_requested": {"type": "boolean"},
+                "trades": {"type": "array", "items": {"type": "object"}},
+            }
+        },
+    )
+    interrupted_at: datetime | None = None
+    interrupted_from: Status | None = None
+    interruption_reason: str | None = None
+    observing: bool = False
+    can_start: bool = False
+    blocked_reason: str | None = None
+    snapshot_schema: int = 1
     id: UUID = Field(default_factory=uuid4)
     mandate_id: UUID
     version: int

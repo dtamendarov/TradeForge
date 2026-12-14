@@ -39,10 +39,13 @@ FIELDS = {
     "Place": "2 quantity int64 3 price Quote 4 direction int32 5 account_id string 6 order_type int32 7 order_id string 8 instrument_id string",
     "StateQuery": "1 account_id string 2 order_id string 4 order_id_type int32",
     "Cancel": "1 account_id string 2 order_id string 3 order_id_type int32",
+    "Stage": "1 price Money 2 quantity int64 3 trade_id string 5 execution_time Time",
     "Orders": "1 orders *State",
 }
 BASE = "1 order_id string 2 execution_report_status int32 3 lots_requested int64 4 lots_executed int64 12 direction int32 20 order_request_id string"
-FIELDS["State"] = BASE + " 18 order_date Time 19 instrument_uid string 21 ticker string"
+FIELDS["State"] = (
+    BASE + " 14 stages *Stage 18 order_date Time 19 instrument_uid string 21 ticker string"
+)
 FIELDS["Placed"] = BASE + " 17 instrument_uid string"
 
 

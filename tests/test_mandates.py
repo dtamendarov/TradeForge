@@ -103,7 +103,7 @@ def test_creation(api):
     assert api.post(BASE, json=DATA | {"instrument_id": "unknown"}).status_code == 404
     assert api.get(BASE).json() == [m]
     assert api.get(url(m) + "/versions/" + str(uuid4())).json()["code"] == "VERSION_NOT_FOUND"
-    assert TestClient(create_app()).get(BASE).json() == []
+    assert TestClient(create_app()).get(BASE).json() == [m]
 
 
 @pytest.mark.parametrize(

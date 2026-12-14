@@ -5,3 +5,10 @@
 !adapters/**
 !packages/**
 **/__pycache__/
+
+**/.tradeforge/**
+**/*.sqlite*
+**/*.db*
+**/*.key
+**/*.bak
+**/*.backup

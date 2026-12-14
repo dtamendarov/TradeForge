@@ -287,8 +287,12 @@ function conversation(s, chat) {
  </article>`,
     )
     .join("");
-  const welcome = `<div class="welcome">${logo}<h1>Чем помочь?</h1><p>Выберите пример или напишите сообщение</p><div class="examples">${examples.map((x, i) => btn("prompt", icon(["menu", "plus", "chat"][i]) + x, "box")).join("")}</div></div>`;
-  const disabled = `<div class="not-connected"><h3>Агент не подключён</h3><p>Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
+  const welcome = s.broker?.connected
+    ? ""
+    : `<div class="welcome">${logo}<h1>Чем помочь?</h1><p>Выберите пример или напишите сообщение</p><div class="examples">${examples.map((x, i) => btn("prompt", icon(["menu", "plus", "chat"][i]) + x, "box")).join("")}</div></div>`;
+  const disabled = s.broker?.connected
+    ? `<div class="not-connected"><h3>Агент не подключён</h3><p>Поручения T‑Invest создаются и запускаются вручную в Студии.</p></div>`
+    : `<div class="not-connected"><h3>Агент не подключён</h3><p>Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
   return (
     header +
     `<div id="chat" class="scroll" data-chat="${chat.id}"><div class="feed">${history || welcome}${chat.waiting ? '<p class="pending">Готовлю ответ…</p>' : ""}${s.demo ? "" : disabled}</div></div>

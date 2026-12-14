@@ -19,6 +19,7 @@ secrets/
 .netrc
 .pypirc
 *.pem
+!adapters/t_invest/russian_trusted_root_ca.pem
 *.key
 *.p12
 *.pfx

@@ -11,6 +11,19 @@ BASE = "/api/v1/mandates"
 def request(client, command):
     action = command["action"]
     body = command.get("body", {})
+    if command.get("sid"):
+        client.headers["X-TradeForge-Session"] = command["sid"]
+    if action in {
+        "broker-connect",
+        "broker-disconnect",
+        "broker-account",
+        "broker-open",
+        "broker-deposit",
+        "broker-search",
+        "broker-select",
+    }:
+        client.headers["X-Command-ID"] = command["id"]
+        return client.post("/api/v1/broker/" + action.removeprefix("broker-"), json=body)
     if action == "instrument":
         identifier = body["instrument_id"].strip()
         if not identifier or identifier in {".", ".."} or "/" in identifier:
@@ -54,7 +67,15 @@ def exchange(client, command, seen):
             }
         except (ValueError, KeyError):
             result["reply"] = {"ok": False, "data": {"message": "Проверьте данные запроса."}}
+        finally:
+            if action == "broker-connect":
+                command.get("body", {}).pop("token", None)
     try:
+        broker = client.get("/api/v1/broker/session").raise_for_status().json()
+        if broker.get("session_id"):
+            client.headers["X-TradeForge-Session"] = broker["session_id"]
+        else:
+            client.headers.pop("X-TradeForge-Session", None)
         health = client.get("/health").raise_for_status().json()
         version = client.get("/version").raise_for_status().json()
         cards = client.get(BASE).raise_for_status().json()
@@ -65,7 +86,13 @@ def exchange(client, command, seen):
         if any(m["id"] == mid for m in cards):
             events = client.get(f"{BASE}/{UUID(mid)}/events").raise_for_status().json()
         result.update(
-            online=True, health=health, version=version, cards=cards, mid=mid, events=events
+            online=True,
+            broker=broker,
+            health=health,
+            version=version,
+            cards=cards,
+            mid=mid,
+            events=events,
         )
     except (httpx.HTTPError, ValueError):
         pass

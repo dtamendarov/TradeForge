@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field, PositiveInt, ValidationError, create_model
 
+from apps.backend.broker import Broker, session_id
 from packages.domain.mandates import (
     Definition,
     Event,
@@ -17,7 +18,6 @@ from packages.domain.mandates import (
     Text,
     Values,
 )
-from packages.mandate_engine import Engine
 
 
 class Create(Definition):
@@ -26,6 +26,10 @@ class Create(Definition):
 
 class Command(Model):
     revision: PositiveInt = Field(strict=True)
+
+
+class Start(Command):
+    confirmation: str | None = None
 
 
 class Configure(Command):
@@ -68,7 +72,7 @@ CODES = {
 }
 
 
-def register_mandates(app: FastAPI, engine: Engine):
+def register_mandates(app: FastAPI, broker: Broker):
     router = APIRouter(
         prefix="/api/v1/mandates",
         tags=["Поручения"],
@@ -97,83 +101,106 @@ def register_mandates(app: FastAPI, engine: Engine):
         return await problem(request, Problem(code, "Ошибка в полях запроса", details))
 
     @router.post("", status_code=201)
-    def create(body: Create) -> Mandate:
-        return engine.create(Definition(**body.model_dump(exclude={"parameters"})), body.parameters)
+    def create(request: Request, body: Create) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            if body.template_id and engine is broker.mock:
+                raise Problem("INVALID_DEFINITION", "Подключите брокера")
+            return engine.create(
+                Definition(**body.model_dump(exclude={"parameters"})), body.parameters
+            )
 
     @router.get("")
     def listing(
+        request: Request,
         account_id: str | None = None,
         instrument_id: str | None = None,
         status: Status | None = None,
     ) -> list[Mandate]:
-        return engine.listing(account_id, instrument_id, status)
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.listing(account_id, instrument_id, status)
 
     @router.get("/{mid}")
-    def read(mid: UUID) -> Mandate:
-        return engine.read(mid)
+    def read(request: Request, mid: UUID) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.read(mid)
 
     @router.patch("/{mid}")
-    def edit(mid: UUID, body: Edit) -> Mandate:
-        try:
-            return engine.edit(
-                mid, body.revision, body.model_dump(exclude_unset=True, exclude={"revision"})
-            )
-        except ValidationError as exc:
-            raise Problem("INVALID_DEFINITION", "Проверьте определение") from exc
+    def edit(request: Request, mid: UUID, body: Edit) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            try:
+                return engine.edit(
+                    mid, body.revision, body.model_dump(exclude_unset=True, exclude={"revision"})
+                )
+            except ValidationError as exc:
+                raise Problem("INVALID_DEFINITION", "Проверьте определение") from exc
 
     @router.post("/{mid}/copy", status_code=201)
-    def copy(mid: UUID, body: Copy) -> Mandate:
-        return engine.copy(
-            mid, body.source_version_id, body.revision, body.account_id, body.instrument_id
-        )
+    def copy(request: Request, mid: UUID, body: Copy) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.copy(
+                mid, body.source_version_id, body.revision, body.account_id, body.instrument_id
+            )
 
     @router.get("/{mid}/events")
-    def events(mid: UUID, version_id: UUID | None = None) -> list[Event]:
-        return engine.events(mid, version_id)
+    def events(request: Request, mid: UUID, version_id: UUID | None = None) -> list[Event]:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.events(mid, version_id)
 
     @router.get("/{mid}/versions")
-    def versions(mid: UUID) -> list[MandateVersion]:
-        return engine.read(mid).versions
+    def versions(request: Request, mid: UUID) -> list[MandateVersion]:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.read(mid).versions
 
     @router.post("/{mid}/versions", status_code=201)
-    def new_version(mid: UUID, body: FromVersion) -> Mandate:
-        return engine.new_version(mid, body.source_version_id, body.revision)
+    def new_version(request: Request, mid: UUID, body: FromVersion) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.new_version(mid, body.source_version_id, body.revision)
 
     path = "/{mid}/versions/{vid}"
 
     @router.get(path)
-    def version(mid: UUID, vid: UUID) -> MandateVersion:
-        return engine.read(mid).find(vid)
+    def version(request: Request, mid: UUID, vid: UUID) -> MandateVersion:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.read(mid).find(vid)
 
     @router.patch(path)
-    def configure(mid: UUID, vid: UUID, body: Configure) -> Mandate:
-        return engine.configure(mid, vid, body.revision, body.parameters)
+    def configure(request: Request, mid: UUID, vid: UUID, body: Configure) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.configure(mid, vid, body.revision, body.parameters)
 
     @router.post(path + "/validate")
-    def validate(mid: UUID, vid: UUID, body: Command) -> Mandate:
-        return engine.configure(mid, vid, body.revision)
+    def validate(request: Request, mid: UUID, vid: UUID, body: Command) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.configure(mid, vid, body.revision)
 
     @router.post(path + "/start")
-    def start(mid: UUID, vid: UUID, body: Command) -> Mandate:
-        return engine.start(mid, vid, body.revision)
+    def start(request: Request, mid: UUID, vid: UUID, body: Start) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            if engine is not broker.mock:
+                return engine.start(mid, vid, body.revision, confirmation=body.confirmation)
+            return engine.start(mid, vid, body.revision)
 
     @router.post(path + "/replace")
-    def replace(mid: UUID, vid: UUID, body: Replace) -> Mandate:
-        return engine.start(
-            mid,
-            vid,
-            body.revision,
-            (body.source_mandate_id, body.source_version_id, body.source_revision),
-        )
+    def replace(request: Request, mid: UUID, vid: UUID, body: Replace) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            return engine.start(
+                mid,
+                vid,
+                body.revision,
+                (body.source_mandate_id, body.source_version_id, body.source_revision),
+            )
 
     @router.post(
         path + "/cancel",
         responses={202: {"model": Mandate, "description": "Остановка не подтверждена"}},
     )
-    def cancel(mid: UUID, vid: UUID, body: Command, response: Response) -> Mandate:
-        card = engine.cancel(mid, vid, body.revision)
-        if card.find(vid).status == Status.CANCELLING:
-            response.status_code = 202
-        return card
+    def cancel(
+        request: Request, mid: UUID, vid: UUID, body: Command, response: Response
+    ) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            card = engine.cancel(mid, vid, body.revision)
+            if card.find(vid).status == Status.CANCELLING:
+                response.status_code = 202
+            return card
 
     app.include_router(router)

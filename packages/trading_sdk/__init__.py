@@ -78,6 +78,14 @@ class TradingSDK:
             require(ctx and ctx.broker_id == self._adapter.name, "EXECUTION_CONTEXT_REVOKED")
             return Session(self, ctx)
 
+    def submitted(self, ctx, client_id):
+        """Read a recorded attempt without an additional broker request."""
+        with self.lock:
+            oid = self._clients.get((ctx.broker_id, ctx.account_id, client_id))
+            order = self._orders.get(oid)
+            require(order and order.context == ctx, "ORDER_NOT_FOUND")
+            return order
+
     def _active(self, ctx):
         return (
             self.authority is not None
@@ -283,7 +291,12 @@ class Session:
         size = instrument.lot_size
 
         def fee(count):
-            result = self._sdk._call("commission", self.context, side, price * size * count)
+            if hasattr(self._sdk._adapter, "estimate"):
+                result = self._sdk._call("estimate", self.context, side, price, count)
+                if result is None and budget is None:
+                    return None
+            else:
+                result = self._sdk._call("commission", self.context, side, price * size * count)
             require(
                 isinstance(result, Decimal) and result.is_finite() and result >= 0, "INVALID_ORDER"
             )
@@ -305,7 +318,11 @@ class Session:
         units = lots * size
         cost = price * units
         commission = fee(lots)
-        funds = cost + commission if side == "BUY" else max(Decimal(0), commission - price * size)
+        funds = (
+            cost + (commission or Decimal(0))
+            if side == "BUY"
+            else max(Decimal(0), commission - price * size)
+        )
         if side == "SELL":
             require(self.get_position().available_units >= units, "INSUFFICIENT_POSITION")
         if funds:
@@ -326,7 +343,9 @@ class Session:
         return self.context.broker_id, self.context.account_id, client_id
 
     @operation
-    def place_order(self, client_id, side, limit_price, lots, *, order_type="LIMIT"):
+    def place_order(
+        self, client_id, side, limit_price, lots, *, order_type="LIMIT", expected_units=None
+    ):
         sdk = self._sdk
         require(order_type == "LIMIT" and order_type in self.get_capabilities().order_types)
         require(
@@ -343,6 +362,7 @@ class Session:
             )
             return sdk._refresh(original)
         preview = self.preview_order(side, price, lots)
+        require(expected_units is None or preview.units == expected_units, "INVALID_ORDER")
         now = sdk.clock()
         order = Order(
             order_id=str(uuid4()),
@@ -361,7 +381,12 @@ class Session:
         try:
             actual = sdk._call("place_order", order, preview)
         except SDKError as exc:
-            if exc.code not in ("ADAPTER_UNAVAILABLE", "ORDER_STATE_UNKNOWN"):
+            if exc.code not in (
+                "ADAPTER_UNAVAILABLE",
+                "ORDER_STATE_UNKNOWN",
+                "BAD_TOKEN",
+                "RATE_LIMIT",
+            ):
                 sdk._remember(
                     order.model_copy(update={"status": Status.REJECTED, "reason": exc.code})
                 )

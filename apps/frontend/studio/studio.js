@@ -94,6 +94,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   }
   function dialog(name, html, handle = () => {}) {
     modal.innerHTML = `<div class="row heading"><h2>${esc(name)}</h2><i></i>${ib("dismiss", "close", "Закрыть")}</div><div class="dialogBody">${html}<p class="error" role="alert"></p></div>`;
+    modal.onclose = () => {
+      if (!modal.open && ask("[name=token]")) ask("[name=token]").value = "";
+    };
     modal.onclick = (e) => {
       const button = e.target.closest("button");
       if (button?.dataset.act === "dismiss") modal.close();
@@ -110,7 +113,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (pending) {
       if (action === "refresh") return Promise.resolve();
       if (pending.writing) return Promise.resolve();
-      return pending.done.then(() => request(action, body, m, v));
+      const sid = s.broker?.session_id;
+      return pending.done.then(() =>
+        sid === s.broker?.session_id ? request(action, body, m, v) : undefined,
+      );
     }
     if (!s.online && action !== "refresh") return Promise.resolve();
     const id = crypto.randomUUID();
@@ -118,7 +124,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const done = new Promise((r) => (resolve = r));
     pending = { id, done, resolve, writing: action !== "refresh" };
     lock();
-    trigger("request", { action, id, body, mid: m?.id, vid: v?.id });
+    trigger("request", { action, id, body, sid: s.broker?.session_id, mid: m?.id, vid: v?.id });
     return done;
   }
   function accept(d, next) {
@@ -133,8 +139,21 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       redraw ||= s.version?.version !== d.version.version || s.health?.adapter !== d.health.adapter;
       s.health = d.health;
       s.version = d.version;
+      const switched = s.broker?.session_id !== d.broker?.session_id;
+      redraw ||= JSON.stringify(s.broker) !== JSON.stringify(d.broker);
+      s.brokerChanged = switched;
+      s.broker = d.broker;
+      brokerNames = s.broker?.accounts || {};
+      s.settings = { ...d, accounts: s.broker?.connected ? Object.keys(brokerNames) : d.accounts };
+      if (switched) {
+        s.demo = false;
+        s.account = s.settings.accounts[0];
+        s.filter = s.search = "";
+        if (s.broker?.error) notice(s.broker.error, true);
+        if (s.broker?.connected && !job?.writing) queueMicrotask(loadAccount);
+      }
       const missing = s.cards.some((m) => !d.cards.some((x) => x.id === m.id));
-      if (missing) {
+      if (missing || switched) {
         s.tabs.clear();
         s.dialogs = conversations(s);
         s.detail = null;
@@ -143,7 +162,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         s.events = {};
         s.expanded.clear();
         modal.close();
-        notice("Данные очищены после перезапуска Backend.", true);
+        if (!switched) notice("Данные очищены после перезапуска Backend.", true);
       }
       redraw ||= JSON.stringify(s.cards) !== JSON.stringify(d.cards);
       s.cards = d.cards;
@@ -160,7 +179,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       }
     }
     s.initialized = true;
-    if (redraw && !job?.writing) render();
+    if (redraw && (!job?.writing || d.broker?.connected || s.brokerChanged)) render();
     lock();
     job?.resolve(d.reply);
     if (job?.writing && !d.online) render();
@@ -197,7 +216,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     ui.innerHTML = `<header class="row">${ib("tree", "menu", s.agent ? "История диалогов" : "Поручения", "small-screen")}<div class="brand" role="img" aria-label="TradeForge">${logo}<b>TradeForge</b></div>
   <div class="layout">${switcher(["Студия", "Агент"], s.agent ? "Агент" : "Студия", "layout")}</div>
   <label class="account">Счёт ${choice("account", "Счёт", accounts(s), s.account)}</label><i></i>
-  <span class="agent-indicator">${s.demo ? "Демо-агент" : "Агент не подключён"}</span>${btn("mode", "Учебный режим", "mode")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
+  <span class="agent-indicator">${s.demo ? "Демо-агент" : "Агент не подключён"}</span>${s.broker?.connected ? btn("broker", "T‑Invest · " + environment(s.broker), "mode") : btn("mode", "Учебный режим", "mode") + btn("broker", "Не подключено", "brokerStatus")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
   <div class="workspace">
   ${
     s.agent
@@ -208,14 +227,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
    ${
      m
        ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
-   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${ib("more", "more", "Меню поручения", "box")}</div>
+   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
    ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason])}</small>` : ""}
    <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
    ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
    <section class="bottom">${journal(s, c)}</section>`
        : `<section class="empty"><div class="emptyLogo">${logo}</div>
    <h1>${empty ? "Поручений пока нет" : "Откройте поручение"}</h1>
-   <p>${empty ? "Начните с учебного шаблона «Наращивание позиции»." : "Выберите поручение в дереве или создайте новое."}</p>
+   <p>${s.broker?.connected ? "Создайте лимитную покупку через «+»." : empty ? "Начните с учебного шаблона «Наращивание позиции»." : "Выберите поручение в дереве или создайте новое."}</p>
    ${btn("create", icon("plus") + "Создать поручение", "primary write")}</section>`
    }
   </main>
@@ -323,6 +342,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (fail(r, c)) return;
     modal.close();
     const updated = r.data;
+    if (m.template_id && action === "start") {
+      c.t.log = "Заявки";
+      s.compact = false;
+    }
     showCard(updated, action === "versions" ? updated.versions.at(-1).id : v.id);
   }
   function replace(c, source) {
@@ -764,12 +787,230 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     go();
   }
 
+  const brokerCall = (op, body = {}) => request("broker-" + op, body);
+  async function loadAccount() {
+    if (!s.account || !s.broker?.connected) return;
+    const r = await brokerCall("account", { account_id: s.account });
+    if (!fail(r)) render();
+  }
+  function brokerPanel() {
+    const b = s.broker;
+    if (!b?.connected) {
+      dialog(
+        "Брокер · T‑Invest",
+        `<p>Не подключено</p>
+        <label class="demo"><input name="sandbox" type="checkbox" checked>Песочница (Sandbox)</label>
+        <div class="brokerCard" id="destination"></div>
+        <label>Токен<input name="token" type="password" autocomplete="off" spellcheck="false"></label>
+        ${btn("connect", "", "primary write")}`,
+        async () => {
+          const field = ask("[name=token]");
+          const token = field.value.trim();
+          field.value = "";
+          if (!token) {
+            ask(".error").textContent = "Введите токен";
+            return;
+          }
+          const sandbox = ask("[name=sandbox]").checked;
+          const r = await brokerCall("connect", { sandbox, token });
+          if (fail(r)) return;
+          if (s.broker.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
+            return notice("Подключение изменилось. Проверьте среду.", true);
+          brokerPanel();
+          await loadAccount();
+          if (modal.open && ask("[data-act=disconnect]")) brokerPanel();
+        },
+      );
+      const toggle = ask("[name=sandbox]");
+      toggle.onchange = () => {
+        ask("[name=token]").value = "";
+        ask(".error").textContent = "";
+        const sandbox = toggle.checked;
+        ask("#destination").innerHTML =
+          `<strong>${sandbox ? "Песочница · Виртуальные средства" : "Реальный счёт · Операции с реальными средствами"}</strong><code>${esc(b?.endpoints?.[sandbox ? "sandbox" : "production"])}</code>`;
+        ask("[data-act=connect]").textContent = sandbox
+          ? "Подключить песочницу"
+          : "Подключить реальный счёт";
+      };
+      toggle.onchange();
+      return;
+    }
+    const x = b.snapshots[s.account];
+    const list = (name, rows) =>
+      rows?.length
+        ? `<h3>${name}</h3>${rows.map((o) => `<p>${esc(o.ticker)} · ${orderStates[o.status]} · исполнено ${o.filled_lots} из ${o.lots}</p>`).join("")}`
+        : "";
+    dialog(
+      "Брокер · T‑Invest",
+      `<label class="demo"><input name="sandbox" type="checkbox" disabled ${b.sandbox ? "checked" : ""}>Песочница (Sandbox)</label>
+      <div class="brokerCard"><strong>${environment(b)} · Подключено</strong><code>${esc(b.address)}</code></div>
+      ${
+        s.account
+          ? `<label>Счёт${choice("brokerAccount", "Выбор счёта", accounts(s), s.account)}</label>
+      ${balanceView(s, x)}${list("Ранее отправленные", x?.recovered)}${list("Внешние заявки", x?.external)}
+      ${btn("reload", "Обновить счёт", "box write")}`
+          : "<p>Нет открытых счетов</p>"
+      }
+      ${b.sandbox ? btn("open", "Создать учебный счёт", "box write") + (s.account ? `<div class="row wrap funding"><label>Сумма, ₽<input name="amount" inputmode="decimal" placeholder="0,00"></label>${btn("deposit", "Пополнить", "primary write")}</div>` : "") : ""}
+      ${btn("disconnect", "Отключить", "box danger write")}${btn("dismiss", "Готово", "box")}`,
+      async (act) => {
+        if (act === "disconnect") return disconnect(false);
+        if (act === "open") {
+          const r = await brokerCall("open");
+          if (fail(r)) return;
+          return chooseAccount(r.data.account_id, true);
+        }
+        if (act === "deposit") {
+          const amount = normalized(ask("[name=amount]").value);
+          if (!/^\d+(\.\d{1,2})?$/.test(amount)) {
+            ask(".error").textContent = "Введите сумму в рублях и копейках";
+            return;
+          }
+          if (fail(await brokerCall("deposit", { amount, account_id: s.account }))) return;
+          render();
+        } else await loadAccount();
+        if (modal.open && ask("[data-act=disconnect]") && !ask(".error").textContent) brokerPanel();
+      },
+    );
+    if (s.account) ask("[name=brokerAccount]").onchange = (e) => chooseAccount(e.target.value, true);
+  }
+  async function disconnect(keep_orders) {
+    const r = await brokerCall("disconnect", { keep_orders });
+    if (r?.data.code === "DISCONNECT_WARNING") {
+      return dialog(
+        "Заявки останутся у брокера",
+        `<p>${esc(r.data.message)}</p>
+      ${r.data.orders.map((o) => `<p>${esc(accountName(o.account_id))} · ${esc(o.ticker)} · ${orderStates[o.status]} · ${o.lots} лот.</p>`).join("")}
+      ${btn("dismiss", "К поручениям", "box")}${btn("keep", "Отключить с сохранением заявок", "danger box write")}`,
+        () => disconnect(true),
+      );
+    }
+    if (!fail(r)) brokerPanel();
+  }
+  function limitForm() {
+    if (!s.account) return brokerPanel();
+    let results = [];
+    dialog(
+      "Новое поручение",
+      `<label>Шаблон${choice("template", "Шаблон", [["limit_buy", "Лимитная покупка"]], "limit_buy")}</label>
+      <label>Тикер или название<input name="query" placeholder="Поиск акции"></label>
+      ${btn("search", "Найти", "primary write")}<div id="results"></div>`,
+      async (act, el) => {
+        ask(".error").textContent = "";
+        if (act === "search") {
+          const r = await brokerCall("search", { query: ask("[name=query]").value.trim() });
+          if (fail(r)) return;
+          results = r.data;
+          ask("#results").innerHTML =
+            results
+              .map((i, n) =>
+                btn(
+                  "select",
+                  esc([i.ticker, i.name, i.venue].join(" · ")),
+                  "box write",
+                  `data-n="${n}"`,
+                ),
+              )
+              .join("") || "Акции не найдены";
+        } else {
+          const instrument_id = results[el.dataset.n].instrument_id;
+          const r = await brokerCall("select", { instrument_id, account_id: s.account });
+          if (!fail(r) && modal.open) limitInputs(r.data);
+        }
+      },
+    );
+  }
+  function limitInputs({ share: i, quote, available }) {
+    dialog(
+      "Лимитная покупка",
+      `<strong>${esc(i.ticker + " · " + i.name)}</strong>
+      <div class="brokerCard">${esc(i.venue)} · ${esc(i.currency)} · Лот ${i.lot_size} шт. · Шаг ${esc(rub(i.price_step))}
+      <div>Последняя сделка · ${esc(rub(quote.price))} · ${time(s, quote.occurred_at, true)}</div></div>
+      <div class="row wrap"><label>Цена за акцию, ₽<input name="price" inputmode="decimal"></label>
+      <label>Количество лотов<input name="lots" inputmode="numeric"></label></div>
+      <div class="brokerCard"><strong id="cost"></strong>Доступно · ${esc(rub(available))}</div>
+      ${i.can_buy ? btn("draft", "Создать черновик", "primary write") : "Лимитная покупка недоступна"}`,
+      async () => {
+        if (!recalculate()) {
+          ask(".error").textContent = "Проверьте цену и целое число лотов";
+          return;
+        }
+        const r = await request("create", {
+          template_id: "limit_buy",
+          name: "Лимитная покупка",
+          description: "Одна заявка",
+          account_id: s.account,
+          instrument_id: i.instrument_id,
+          parameters: { price: normalized(price.value), lots: Number(lots.value) },
+        });
+        if (fail(r)) return;
+        modal.close();
+        showCard(r.data, r.data.versions[0].id);
+      },
+    );
+    const price = ask("[name=price]"),
+      lots = ask("[name=lots]");
+    function recalculate() {
+      ask(".error").textContent = "";
+      const value = normalized(price.value),
+        output = ask("#cost");
+      output.textContent = "Введите цену и число лотов";
+      if (
+        !/^\d+(\.\d{1,9})?$/.test(value) ||
+        !/^[1-9]\d*$/.test(lots.value) ||
+        !Number.isSafeInteger(Number(lots.value))
+      )
+        return false;
+      const units = BigInt(lots.value) * BigInt(i.lot_size);
+      const [whole, fraction = ""] = value.split(".");
+      const total = units * BigInt(whole + fraction.padEnd(9, "0"));
+      const cost = String(total).padStart(10, "0");
+      output.textContent =
+        units + " акций · " + rub(cost.slice(0, -9) + "." + cost.slice(-9)) + " без комиссии";
+      return total > 0n;
+    }
+    price.oninput = lots.oninput = recalculate;
+    recalculate();
+  }
+  function confirmBuy(c) {
+    const { m, v } = c;
+    dialog(
+      "Подтверждение покупки",
+      `<strong>T‑Invest · ${environment(s.broker)}</strong>
+      <p>${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
+      ${summaryBuy(v.execution.preview)}
+      ${s.broker.sandbox ? "" : "<p>Будет отправлена заявка на реальные средства.</p>"}
+      ${btn("dismiss", "Отказаться", "box")}${btn("buy", "Подтвердить покупку", "primary write")}`,
+      () => mutate("start", { confirmation: v.execution.confirmation }, c),
+    );
+  }
+
+  function chooseAccount(id, panel = false) {
+    guard(async () => {
+      s.editors.set(s.account, s.mid);
+      s.account = id;
+      s.tree = false;
+      s.detail = null;
+      s.chatSearch = "";
+      const card =
+        s.cards.find((x) => x.account_id === id && x.id === s.editors.get(id)) ||
+        s.cards.find((x) => x.account_id === id);
+      s.mid = null;
+      if (card) openCard(s, card);
+      if (!s.agent) s.dialogs.restore(card, context(s).v);
+      render();
+      if (s.broker?.connected) {
+        await loadAccount();
+        if (panel && modal.open && !ask(".error").textContent) brokerPanel();
+      } else request();
+    });
+  }
   function settings() {
     dialog(
       "Настройки",
       facts(
         {
-          adapter: s.health?.adapter,
+          adapter: s.broker?.connected ? "T‑Invest" : s.health?.adapter,
           url: s.settings.url,
           version: s.version?.version,
           status: s.online ? "Подключено" : "Нет связи",
@@ -783,6 +1024,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           last: "Обновлено",
         },
       ) +
+        btn("broker", "Брокер", "box") +
         appearance() +
         "<label>Часовой пояс" +
         choice(
@@ -800,7 +1042,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         '>Демо-агент</label><p class="muted">Фиксированные учебные сценарии. Подключение LLM не требуется.</p>' +
         details({ health: s.health, version: s.version }) +
         btn("dismiss", "Готово", "box"),
+      () => guard(brokerPanel),
     );
+    ask("[name=demo]").disabled = !!s.broker?.connected;
     ask(".appearance").onchange = (e) => setTheme(e.target.value);
     ask("[name=demo]").onchange = (e) => {
       s.demo = e.target.checked;
@@ -899,21 +1143,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (el.name === "account") {
       const id = el.value;
       el.value = s.account;
-      guard(() => {
-        s.editors.set(s.account, s.mid);
-        s.account = id;
-        s.tree = false;
-        s.detail = null;
-        s.chatSearch = "";
-        const card =
-          s.cards.find((x) => x.account_id === id && x.id === s.editors.get(id)) ||
-          s.cards.find((x) => x.account_id === id);
-        s.mid = null;
-        if (card) openCard(s, card);
-        if (!s.agent) s.dialogs.restore(card, context(s).v);
-        render();
-        request();
-      });
+      chooseAccount(id);
     }
     if (el.name === "filter") {
       s.filter = el.value;
@@ -1014,6 +1244,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
 
       case "refresh":
         return request();
+      case "broker":
+        return guard(brokerPanel);
       case "mode":
         return dialog(
           "Учебный режим",
@@ -1109,7 +1341,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "event":
         return dialog("Событие", details(s.events[m.id].find((x) => x.id === el.dataset.id)));
       case "create":
-        return guard(() => form("create"));
+        return guard(() => (s.broker?.connected ? limitForm() : form("create")));
       case "more":
         return dialog(
           "Меню поручения",
@@ -1129,6 +1361,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "stale":
         return stale(c);
       case "start":
+        if (m.template_id) return confirmBuy(c);
         return a ? replace(c, m) : mutate("start", {}, c);
       case "cancel":
         return dialog(
@@ -1151,7 +1384,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   } catch {
     /* Storage can be disabled by the browser. */
   }
-  if (showNotice) {
+  if (showNotice && !s.broker?.connected) {
     notice(
       "Учебный режим. Код не исполняется, заявки не отправляются. Данные хранятся до перезапуска Backend",
       true,

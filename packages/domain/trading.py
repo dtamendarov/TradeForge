@@ -116,7 +116,7 @@ class OrderPreview(Snapshot):
     lots: PositiveInt
     units: PositiveInt
     cost: Decimal
-    commission: Decimal
+    commission: Decimal | None
     required_funds: Decimal
 
 

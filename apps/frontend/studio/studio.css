@@ -1759,3 +1759,47 @@ input[type="checkbox"] {
     display: none;
   }
 }
+
+.brokerCard {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.brokerCard strong,
+#orders strong {
+  color: var(--link);
+}
+.funding {
+  margin-top: 14px;
+}
+#results {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+#orders {
+  line-height: 1.55;
+  flex: 1;
+  min-height: 0;
+}
+#orders .brokerCard {
+  margin: 5px 0;
+  padding: 5px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.brokerStatus {
+  color: var(--muted);
+  font-size: 12px;
+}
+@media (max-width: 1150px) {
+  .brokerStatus {
+    display: none;
+  }
+}

@@ -1,0 +1,151 @@
+"""Streamlit → FastAPI → SDK → test transport. No external connection."""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from threading import Thread
+
+import httpx
+import pytest
+import uvicorn
+from playwright.sync_api import expect, sync_playwright
+from ti_transport import Exchange
+
+from apps.backend.main import create_app
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture
+def studio():
+    if not os.getenv("BACKEND_URL"):
+        pytest.skip("Requires Chromium and local sockets")
+    wire = Exchange()
+    port = free_port()
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(transport=wire.connect), host="127.0.0.1", port=port, log_level="error"
+        )
+    )
+    thread = Thread(target=server.run, daemon=True)
+    thread.start()
+    ui = free_port()
+    url = f"http://127.0.0.1:{ui}"
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "streamlit",
+            "run",
+            "apps/frontend/main.py",
+            "--server.address=127.0.0.1",
+            f"--server.port={ui}",
+            "--server.headless=true",
+            "--browser.gatherUsageStats=false",
+        ],
+        env={**os.environ, "BACKEND_URL": f"http://127.0.0.1:{port}"},
+    )
+    try:
+        with httpx.Client(trust_env=False) as client:
+            for _ in range(150):
+                try:
+                    if server.started and client.get(url + "/_stcore/health").is_success:
+                        break
+                except httpx.RequestError:
+                    pass
+                time.sleep(0.1)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 920}, color_scheme="light")
+            page.set_default_timeout(12000)
+            page.add_init_script("sessionStorage.setItem('tradeforge-notice','1')")
+            page.goto(url)
+            yield page, wire
+            browser.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.mark.parametrize("sandbox", [True, False])
+def test_ti19_ti21(studio, sandbox):
+    p, wire = studio
+
+    def click(label):
+        p.get_by_role("button", name=label, exact=True).click()
+
+    def capture(name):
+        if sandbox and (folder := os.getenv("TF_SHOTS")):
+            assert "account-101" not in p.locator("#studio").inner_text()
+            p.mouse.move(1, 1)
+            p.screenshot(path=Path(folder) / (name + ".png"))
+
+    find = p.locator
+    click("Настройки")
+    click("Брокер")
+    toggle = find("[name=sandbox]")
+    token = find("[name=token]")
+    expect(toggle).to_be_checked()
+    expect(token).to_have_attribute("type", "password")
+    token.fill("fixture")
+    toggle.uncheck()
+    expect(token).to_have_value("")
+    expect(find("#destination")).to_contain_text("Реальный счёт")
+    expect(find("#destination code")).to_have_text("invest-public-api.tbank.ru:443")
+    token.fill("fixture")
+    toggle.check()
+    expect(token).to_have_value("")
+    expect(find("#destination code")).to_have_text("sandbox-invest-public-api.tbank.ru:443")
+    assert not wire.addresses
+    if not sandbox:
+        toggle.uncheck()
+    token.fill("fixture")
+    click("Подключить песочницу" if sandbox else "Подключить реальный счёт")
+    env = "Песочница" if sandbox else "Реальный счёт"
+    expect(toggle).to_be_disabled()
+    expect(find("dialog")).to_contain_text("Доступно")
+    if not sandbox:
+        expect(find("[data-act=deposit],[data-act=open]")).to_have_count(0)
+    capture("account")
+    click("Готово")
+    p.reload()
+    expect(find("header .mode")).to_contain_text(env)
+    click("Агент")
+    expect(find(".fullAgent header .mode")).to_contain_text(env)
+    click("Студия")
+    click("Новое поручение")
+    find("[name=query]").fill("DEMO")
+    click("Найти")
+    find("#results button").first.click()
+    find("[name=price]").fill("310")
+    find("[name=lots]").fill("2")
+    expect(find("#cost")).to_contain_text("20 акций")
+    click("Создать черновик")
+    click("Проверить версию")
+    click("Запустить")
+    expect(find("dialog")).to_contain_text(env)
+    expect(find("dialog")).to_contain_text("6 200 ₽")
+    capture("preview")
+    click("Отказаться")
+    assert not wire.orders
+    click("Запустить")
+    click("Подтвердить покупку")
+    expect(find("#orders")).to_contain_text("Выставлена", timeout=12000)
+    click("Отменить исполнение")
+    click("Подтвердить отмену")
+    expect(find("#orders")).to_contain_text("Отменена", timeout=18000)
+    assert len(wire.orders) == 1
+    capture("cancelled")
+    find("header .mode").click()
+    click("Отключить")
+    expect(toggle).to_be_enabled()
+    expect(toggle).to_be_checked()

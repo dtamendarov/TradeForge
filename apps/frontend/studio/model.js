@@ -16,6 +16,14 @@ const reasons = {
   ALGORITHM_COMPLETED: "Алгоритм завершён",
 };
 const operations = {
+  broker_new: "Заявка выставлена",
+  broker_partially_filled: "Частичное исполнение",
+  broker_filled: "Заявка исполнена",
+  broker_cancelled: "Заявка отменена",
+  broker_cancel_pending: "Запрошена отмена",
+  broker_unknown: "Результат уточняется",
+  broker_rejected: "Заявка отклонена",
+  observation_lost: "Наблюдение прекращено",
   create: "Создано поручение",
   copy: "Создана копия",
   edit: "Изменено определение",

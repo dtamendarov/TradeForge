@@ -1,10 +1,14 @@
 import os
 import tomllib
+from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event, Thread
 
 from fastapi import FastAPI
 
 from adapters.mock import MockAdapter
+from adapters.t_invest import ENDPOINTS, TInvest, Transport
+from apps.backend.broker import Broker, register_broker
 from apps.backend.mandates import register_mandates
 from apps.backend.routes import register_routes
 from packages.mandate_engine import Engine
@@ -16,7 +20,26 @@ from packages.trading_sdk import BrokerAdapter, TradingSDK
 ADAPTERS = {"mock": MockAdapter}
 
 
-def create_app(adapter: BrokerAdapter | None = None) -> FastAPI:
+@asynccontextmanager
+async def lifespan(app):
+    broker = app.state.broker
+    done = Event()
+
+    def worker():
+        while not done.wait(1):
+            broker.poll()
+
+    thread = Thread(target=worker, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        broker.close()
+        thread.join()
+
+
+def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> FastAPI:
     if adapter is None:
         name = os.getenv("BROKER_ADAPTER", "mock")
         if name not in ADAPTERS:
@@ -27,10 +50,14 @@ def create_app(adapter: BrokerAdapter | None = None) -> FastAPI:
 
     with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
-    app = FastAPI(title="TradeForge", version=version)
+    app = FastAPI(title="TradeForge", version=version, lifespan=lifespan)
     store = MemoryStore()
     sdk = TradingSDK(adapter, EngineAuthority(store))
     register_routes(app, sdk, adapter.name, adapter.is_ready)
     app.state.engine = Engine(sdk, adapter.name, DemoRuntime(), store)
-    register_mandates(app, app.state.engine)
+    app.state.broker = Broker(
+        app.state.engine, lambda sandbox, token: TInvest(sandbox, token, transport), ENDPOINTS
+    )
+    register_broker(app, app.state.broker)
+    register_mandates(app, app.state.broker)
     return app

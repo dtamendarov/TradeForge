@@ -51,12 +51,62 @@ const options = (items, selected) =>
     .join("");
 const choice = (name, label, items, selected) =>
   `<select name="${name}" aria-label="${label}">${options(items, selected)}</select>`;
+
+let brokerNames = {};
+const environment = (b) => (b.sandbox ? "Песочница" : "Реальный счёт");
+const orderStates = {
+  NEW: "Выставлена",
+  PARTIALLY_FILLED: "Частично исполнена",
+  FILLED: "Исполнена",
+  UNKNOWN: "Результат уточняется",
+  CANCEL_PENDING: "Запрошена отмена",
+  CANCELLED: "Отменена",
+  REJECTED: "Отклонена",
+};
+function rub(value) {
+  if (value == null) return "Нет оценки";
+  const [whole, fraction] = String(value).split(".");
+  if (!/^-?\d+$/.test(whole)) return String(value) + " ₽";
+  const rest = fraction?.replace(/0+$/, "");
+  return BigInt(whole).toLocaleString("ru-RU") + (rest ? "," + rest : "") + " ₽";
+}
+function summaryBuy(p) {
+  return `<div class="brokerCard"><strong>Покупка · ${p.lots} лот. × ${p.lot_size} = ${p.units} акций</strong>
+ ${facts({ "За акцию": rub(p.limit_price), "Без комиссии": rub(p.cost), Комиссия: rub(p.commission), Доступно: rub(p.available) }, {})}</div>`;
+}
+function balanceView(s, x) {
+  if (!x) return '<p class="muted">Данные счёта ещё не получены</p>';
+  return `<div class="brokerCard"><strong>Доступно · ${esc(rub(x.available))}</strong>
+ <div>${esc(x.positions.map((p) => p.ticker + " · " + p.units + " шт.").join(", ") || "Нет позиций в акциях")}</div>
+ <small>Данные счёта · ${time(s, x.at, true)}</small></div>`;
+}
+function ordersView(s, m) {
+  const rows = m.versions.filter((v) => v.execution?.status).reverse();
+  return `<div id="orders" class="scroll pad">${
+    rows
+      .map((v) => {
+        const o = v.execution;
+        return `<div><strong>v${v.version} · ${esc(m.ticker)} · ${orderStates[o.status]}</strong>
+ <div>Лотов · ${o.preview.lots}　Исполнено · ${o.filled_lots}　Осталось · ${o.remaining_lots ?? "—"}</div>
+ <small>Отправка · ${time(s, o.created_at)}　Сверка · ${time(s, o.checked_at, true)}</small>
+ ${v.message ? '<div class="error">' + esc(v.message) + "</div>" : ""}</div>`;
+      })
+      .join("") || "Заявок пока нет"
+  }${balanceView(s, s.broker.snapshots[m.account_id])}</div>`;
+}
+
 const accountName = (id) =>
-  id === "demo-account-01" ? "Основной" : id === "demo-account-02" ? "Второй" : id;
+  Object.hasOwn(brokerNames, id)
+    ? (brokerNames[id] || "Счёт") + " · •••" + id.slice(-3)
+    : id === "demo-account-01"
+      ? "Основной"
+      : id === "demo-account-02"
+        ? "Второй"
+        : id;
 const accounts = (s) =>
   [...new Set([...s.settings.accounts, ...s.cards.map((m) => m.account_id)])].map((id) => [
     id,
-    accountName(id),
+    (s.broker?.connected ? environment(s.broker) + " · " : "") + accountName(id),
   ]);
 const time = (s, x, date = false) =>
   x
@@ -265,12 +315,13 @@ function parameters(s, c) {
     .join("");
   const header = `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`;
   return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
- ${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
+ ${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;
 }
-function actions({ v, b, a }) {
+function actions({ m, v, b, a }) {
   if (editable(v)) {
     const check = b.dirty || v.status === "DRAFT";
+    if (!check && a && m.template_id) return "Дождитесь исполнения или отмены заявки";
     return (
       (b.dirty ? btn("save", "Сохранить", "box write") : "") +
       btn(
@@ -282,7 +333,9 @@ function actions({ v, b, a }) {
   }
   if (v.status === "STARTING") return btn("refresh", "Обновить статус", "box");
   if (v.status === "CANCELLING")
-    return v.message ? btn("cancel", "Повторить запрос", "danger write") : "Ожидание остановки";
+    return v.message && !m.template_id
+      ? btn("cancel", "Повторить запрос", "danger write")
+      : "Ожидание остановки";
   return (
     btn("new", icon("plus") + "Создать версию", "primary write") +
     (v.status === "RUNNING" ? btn("cancel", "Отменить исполнение", "danger write") : "")
@@ -297,7 +350,9 @@ function journal(s, { m, t, v }) {
    s.compact
      ? ""
      : !log
-       ? '<p class="muted pad">Данные о заявках недоступны</p>'
+       ? m.template_id
+         ? ordersView(s, m)
+         : '<p class="muted pad">Данные о заявках недоступны</p>'
        : `<div class="scroll" id="events"><div class="event labels"><span>Время · ${zone}</span><span>Версия</span><span>Действие</span><span>Результат</span></div>
  ${rows
    .slice()

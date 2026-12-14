@@ -100,6 +100,7 @@ class Parameter(Model):
 
 
 class Definition(Model):
+    template_id: Literal["limit_buy"] | None = None
     name: Text
     description: Text
     account_id: Text
@@ -166,6 +167,7 @@ class Change(BaseModel):
 
 
 class MandateVersion(MandateState):
+    execution: dict | None = None
     id: UUID = Field(default_factory=uuid4)
     mandate_id: UUID
     version: int

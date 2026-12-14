@@ -1,0 +1,140 @@
+"""Unary gRPC wire projection. Field numbers follow tool.tradeforge.t-invest-contract."""
+
+import grpc
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
+
+from packages.domain import AdapterUnavailable, SDKError
+
+PACKAGE = "tinkoff.public.invest.api.contract.v1"
+# Only fields used by this adapter. Enums use their protobuf int32 wire values.
+FIELDS = {
+    "Empty": "",
+    "Quote": "1 units int64 2 nano int32",
+    "Money": "1 currency string 2 units int64 3 nano int32",
+    "Time": "1 seconds int64 2 nanos int32",
+    "Accounts": "1 accounts *Account",
+    "Account": "1 id string 3 name string 4 status int32",
+    "Filter": "1 status int32",
+    "AccountId": "1 account_id string",
+    "Deposit": "1 account_id string 2 amount Money",
+    "Search": "1 query string 2 instrument_kind int32 3 api_trade_available_flag bool",
+    "Matches": "1 instruments *Match",
+    "Match": "3 ticker string 4 class_code string 6 name string 7 uid string 10 instrument_kind int32 11 api_trade_available_flag bool",
+    "Lookup": "1 id_type int32 3 id string",
+    "Details": "1 instrument Instrument",
+    "Instrument": "2 ticker string 3 class_code string 5 lot int32 6 currency string 14 name string 15 exchange string 21 buy_available_flag bool 23 min_price_increment Quote 24 api_trade_available_flag bool 25 uid string 40 instrument_kind int32",
+    "PriceIds": "2 instrument_id *string",
+    "Prices": "1 last_prices *Price",
+    "Price": "2 price Quote 3 time Time 11 instrument_uid string",
+    "TradingId": "2 instrument_id string",
+    "Trading": "3 limit_order_available_flag bool 5 api_trade_available_flag bool 6 instrument_uid string",
+    "Positions": "1 money *Money 2 blocked *Money 3 securities *Security 4 limits_loading_in_progress bool 15 account_id string",
+    "Security": "2 blocked int64 3 balance int64 5 instrument_uid string",
+    "Portfolio": "7 positions *Holding 8 account_id string",
+    "Holding": "2 instrument_type string 3 quantity Quote 25 instrument_uid string 32 ticker string",
+    "Estimate": "1 account_id string 2 instrument_id string 3 price Quote 12 direction int32 13 quantity int64",
+    "Cost": "1 total_order_amount Money 3 lots_requested int64 5 initial_order_amount Money 7 executed_commission Money",
+    "Place": "2 quantity int64 3 price Quote 4 direction int32 5 account_id string 6 order_type int32 7 order_id string 8 instrument_id string",
+    "StateQuery": "1 account_id string 2 order_id string 4 order_id_type int32",
+    "Cancel": "1 account_id string 2 order_id string 3 order_id_type int32",
+    "Orders": "1 orders *State",
+}
+BASE = "1 order_id string 2 execution_report_status int32 3 lots_requested int64 4 lots_executed int64 12 direction int32 20 order_request_id string"
+FIELDS["State"] = BASE + " 18 order_date Time 19 instrument_uid string 21 ticker string"
+FIELDS["Placed"] = BASE + " 17 instrument_uid string"
+
+
+def messages():
+    file = descriptor_pb2.FileDescriptorProto(
+        name="tradeforge.proto", package=PACKAGE, syntax="proto3"
+    )
+    types = {"string": 9, "int64": 3, "int32": 5, "bool": 8}
+    for name, spec in FIELDS.items():
+        msg = file.message_type.add(name=name)
+        parts = iter(spec.split())
+        for number, key, kind in zip(parts, parts, parts, strict=True):
+            raw = kind.lstrip("*")
+            field = msg.field.add(
+                name=key,
+                number=int(number),
+                type=types.get(raw, 11),
+                label=3 if kind.startswith("*") else 1,
+            )
+            if raw not in types:
+                field.type_name = f".{PACKAGE}.{raw}"
+    descriptor = descriptor_pool.DescriptorPool().Add(file)
+    return {
+        key: message_factory.GetMessageClass(value)
+        for key, value in descriptor.message_types_by_name.items()
+    }
+
+
+MESSAGES = messages()
+METHODS = {
+    "GetAccounts": ("Users", "Filter", "Accounts"),
+    "OpenSandboxAccount": ("Sandbox", "Empty", "AccountId"),
+    "SandboxPayIn": ("Sandbox", "Deposit", "Empty"),
+    "FindInstrument": ("Instruments", "Search", "Matches"),
+    "GetInstrumentBy": ("Instruments", "Lookup", "Details"),
+    "GetLastPrices": ("MarketData", "PriceIds", "Prices"),
+    "GetTradingStatus": ("MarketData", "TradingId", "Trading"),
+    "GetPositions": ("Operations", "AccountId", "Positions"),
+    "GetPortfolio": ("Operations", "AccountId", "Portfolio"),
+    "GetOrderPrice": ("Orders", "Estimate", "Cost"),
+    "PostOrder": ("Orders", "Place", "Placed"),
+    "GetOrderState": ("Orders", "StateQuery", "State"),
+    "GetOrders": ("Orders", "AccountId", "Orders"),
+    "CancelOrder": ("Orders", "Cancel", "Empty"),
+}
+
+
+def routes(sandbox):
+    result = {}
+    for name, (service, request, response) in METHODS.items():
+        method = name
+        if service == "Sandbox" and not sandbox:
+            continue
+        if sandbox and service in ("Users", "Operations", "Orders"):
+            method = (
+                name.replace("Order", "SandboxOrder", 1)
+                if "Order" in name
+                else name.replace("Get", "GetSandbox", 1)
+            )
+            service = "Sandbox"
+        result[name] = (
+            f"/{PACKAGE}.{service}Service/{method}",
+            MESSAGES[request],
+            MESSAGES[response],
+        )
+    return result
+
+
+class Transport:
+    def __init__(self, address):
+        self.channel = grpc.secure_channel(
+            address, grpc.ssl_channel_credentials(), options=(("grpc.enable_retries", 0),)
+        )
+
+    def close(self):
+        self.channel.close()
+
+    def __call__(self, path, request, response, token):
+        rpc = self.channel.unary_unary(
+            path,
+            request_serializer=type(request).SerializeToString,
+            response_deserializer=response.FromString,
+        )
+        try:
+            return rpc(request, timeout=5, metadata=(("authorization", "Bearer " + token),))
+        except grpc.RpcError as exc:
+            code = exc.code()
+            details = exc.details() or ""
+            if code == grpc.StatusCode.UNAUTHENTICATED or "40003" in details:
+                raise SDKError("BAD_TOKEN") from None
+            if code == grpc.StatusCode.PERMISSION_DENIED or "40002" in details:
+                raise SDKError("PERMISSION_DENIED") from None
+            if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
+                raise SDKError("RATE_LIMIT") from None
+            if code in (grpc.StatusCode.INVALID_ARGUMENT, grpc.StatusCode.FAILED_PRECONDITION):
+                raise SDKError("INVALID_ORDER") from None
+            raise AdapterUnavailable from None

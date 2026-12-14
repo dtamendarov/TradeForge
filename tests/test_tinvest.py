@@ -340,3 +340,26 @@ def test_ti03_no_replay(env):
         post(api, endpoint, **body)
         assert api.post(ROOT + endpoint, json=body).status_code == 422
         assert w.calls[method] == 1
+
+
+def test_tinvest_channel_uses_only_public_root(monkeypatch):
+    import hashlib
+    import ssl
+
+    from adapters.t_invest import wire
+
+    captured = {}
+
+    def credentials(*, root_certificates):
+        captured["pem"] = root_certificates.decode("ascii")
+        return object()
+
+    monkeypatch.setattr(wire.grpc, "ssl_channel_credentials", credentials)
+    monkeypatch.setattr(wire.grpc, "secure_channel", lambda address, creds, options: None)
+    wire.Transport(ENDPOINTS[True])
+    pem = captured["pem"]
+    assert pem.count("-----BEGIN") == 1
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    assert hashlib.sha256(der).hexdigest() == (
+        "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
+    )

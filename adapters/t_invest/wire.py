@@ -1,5 +1,7 @@
 """Unary gRPC wire projection. Field numbers follow tool.tradeforge.t-invest-contract."""
 
+from pathlib import Path
+
 import grpc
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
@@ -111,8 +113,11 @@ def routes(sandbox):
 
 class Transport:
     def __init__(self, address):
+        root = Path(__file__).with_name("russian_trusted_root_ca.pem").read_bytes()
         self.channel = grpc.secure_channel(
-            address, grpc.ssl_channel_credentials(), options=(("grpc.enable_retries", 0),)
+            address,
+            grpc.ssl_channel_credentials(root_certificates=root),
+            options=(("grpc.enable_retries", 0),),
         )
 
     def close(self):

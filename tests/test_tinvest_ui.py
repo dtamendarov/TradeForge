@@ -176,3 +176,35 @@ def test_ti19_ti21_p23(studio, sandbox):
     click("Отключить")
     expect(toggle).to_be_enabled()
     expect(toggle).to_be_checked()
+
+
+def test_connect_after_stalled_refresh(studio):
+    page, wire = studio
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+    )
+    page.goto(page.url.rstrip("/") + "/_stcore/health")
+    page.evaluate(
+        """async source=>{
+          const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+          const host=document.createElement("section")
+          document.body.replaceChildren(host)
+          const parentElement=host.attachShadow({mode:"open"})
+          window.calls=[]
+          module.default({parentElement,data:{online:true,accounts:["a"],cards:[],instruments:[],
+            version:{version:"test"},health:{adapter:"mock"},broker:{connected:false,session_id:null,
+            endpoints:{sandbox:"sandbox",production:"production"}}},
+            setTriggerValue:(_,cmd)=>window.calls.push(cmd.action)})
+        }""",
+        source,
+    )
+    page.locator("header [data-act=refresh]").click()
+    page.locator("header [data-act=broker]").click()
+    token = page.locator("[name=token]")
+    token.fill("fixture")
+    page.locator("[data-act=connect]").click()
+    expect(page.locator("dialog .error")).to_contain_text("Обновите страницу", timeout=9000)
+    expect(token).to_have_value("fixture")
+    assert page.evaluate("window.calls") == ["refresh"]
+    assert not wire.addresses

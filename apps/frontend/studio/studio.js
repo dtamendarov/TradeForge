@@ -985,24 +985,70 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         ${btn("connect", "", "primary write")}`,
         async () => {
           const field = ask("[name=token]");
-          const token = field.value.trim();
-          field.value = "";
-          if (!token) {
+          if (!field.value.trim()) {
             ask(".error").textContent = "Введите токен";
             return;
           }
-          const sandbox = ask("[name=sandbox]").checked;
-          const r = await brokerCall("connect", { sandbox, token });
-          if (fail(r)) return;
-          if (s.broker.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
-            return notice("Подключение изменилось. Проверьте среду.", true);
-          brokerPanel();
+          const button = ask("[data-act=connect]");
+          const status = ask(".error");
+          const sandbox = toggle.checked;
+          const active = () => modal.open && field.isConnected;
+          const retry = "Нет ответа от Студии. Обновите страницу и проверьте состояние подключения.";
+          status.textContent = "";
+          button.dataset.busy = "true";
+          button.disabled = toggle.disabled = field.disabled = true;
+          const label = button.textContent;
+          let timer;
+          try {
+            // Never queue credentials behind a stalled Streamlit refresh.
+            if (pending) {
+              button.textContent = "Проверяем связь…";
+              await Promise.race([
+                pending.done,
+                new Promise((resolve) => {
+                  timer = setTimeout(resolve, 6000);
+                }),
+              ]);
+              clearTimeout(timer);
+              if (!active()) return;
+              if (pending || !s.online || s.broker?.connected) {
+                status.textContent = retry;
+                return;
+              }
+            }
+            button.textContent = "Подключаемся…";
+            timer = setTimeout(() => {
+              if (active()) status.textContent = retry;
+            }, 10000);
+            const result = brokerCall("connect", { sandbox, token: field.value.trim() });
+            field.value = "";
+            const r = await result;
+            if (!r) {
+              if (active()) status.textContent = retry;
+              return;
+            }
+            if (fail(r)) return;
+            if (s.broker?.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
+              return notice("Подключение изменилось. Проверьте среду.", true);
+            brokerPanel();
+          } catch {
+            if (active()) status.textContent = retry;
+          } finally {
+            clearTimeout(timer);
+            delete button.dataset.busy;
+            button.textContent = label;
+            toggle.disabled = field.disabled = false;
+            lock();
+          }
         },
       );
       const toggle = ask("[name=sandbox]");
       toggle.onchange = () => {
-        ask("[name=token]").value = "";
-        ask(".error").textContent = "";
+        const field = ask("[name=token]");
+        ask(".error").textContent = field.value
+          ? "Среда изменена. Введите токен для выбранной среды заново."
+          : "";
+        field.value = "";
         const sandbox = toggle.checked;
         ask("#destination").innerHTML =
           `<strong>${sandbox ? "Песочница · Виртуальные средства" : "Реальный счёт · Операции с реальными средствами"}</strong><code>${esc(b?.endpoints?.[sandbox ? "sandbox" : "production"])}</code>`;

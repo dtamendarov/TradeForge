@@ -17,6 +17,7 @@ class Instrument(BaseModel):
 
 
 MESSAGES = {
+    "MARKET_REQUEST_REJECTED": "Брокер отклонил параметры запроса рыночных данных.",
     "INVALID_MARKET_DATA": "Некорректные рыночные данные. Выполняется сверка.",
     "SUBSCRIPTION_REJECTED": "Источник отклонил подписку.",
     "BAD_TOKEN": "Проверьте токен и контур. Подключитесь заново.",

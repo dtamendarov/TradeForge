@@ -98,12 +98,12 @@ class MarketFeed:
             self.budget(self.history_calls, 100)
         if iid not in self.lots:
             self.client.get_instrument(iid)
+        # T-Invest 30220: exchange-only history requires time windows without limit.
         rows = self.client._rpc(
             "GetCandles",
             instrument_id=iid,
             interval=HISTORY[interval],
             candle_source_type=1,
-            limit=2400,
             **{"from": stamp(start), "to": stamp(end)},
         ).candles
         return [

@@ -167,5 +167,7 @@ class Transport:
             if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
                 raise SDKError("RATE_LIMIT") from None
             if code in (grpc.StatusCode.INVALID_ARGUMENT, grpc.StatusCode.FAILED_PRECONDITION):
+                if path.startswith(f"/{PACKAGE}.MarketDataService/"):
+                    raise SDKError("MARKET_REQUEST_REJECTED") from None
                 raise SDKError("INVALID_ORDER") from None
             raise AdapterUnavailable from None

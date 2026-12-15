@@ -121,7 +121,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         : "Нет данных";
     const warnings = [
       error,
-      st.reason,
+      st.reason === "MARKET_REQUEST_REJECTED"
+        ? "Брокер отклонил параметры запроса рыночных данных."
+        : st.reason,
       st.state === "PARTIAL" && "Неполные данные",
       st.pending.length && "Ожидают подтверждения " + st.pending.map(stamp).join(", "),
       st.gap &&

@@ -354,6 +354,7 @@ def test_md22_23_24_sandbox_transport(caplog):
 
         def __call__(self, path, req, response, token):
             if path.endswith("/GetCandles"):
+                assert not req.limit  # 30220 when combined with candle_source_type
                 assert req.candle_source_type == 1 and req.interval == 1
                 fields = {
                     k: {"units": 317, "nano": 123456789} for k in ("open", "high", "low", "close")
@@ -490,3 +491,30 @@ def test_md_http_error_contract():
     app.state.broker.market.tick()
     assert api.get(url).status_code == 503
     assert api.get(url + "/status").json()["reason"] == "INSTRUMENT_NOT_FOUND"
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("GetCandles", "MARKET_REQUEST_REJECTED"),
+        ("GetLastPrices", "MARKET_REQUEST_REJECTED"),
+        ("PostOrder", "INVALID_ORDER"),
+    ],
+)
+def test_invalid_argument_by_service(method, expected):
+    from unittest.mock import Mock
+
+    import grpc
+
+    from adapters.t_invest.wire import Transport, routes
+
+    transport = Transport.__new__(Transport)
+    transport.channel = Mock()
+    error = grpc.RpcError()
+    error.code = lambda: grpc.StatusCode.INVALID_ARGUMENT
+    error.details = lambda: "30220"
+    transport.channel.unary_unary.return_value.side_effect = error
+    path, request, response = routes(True)[method]
+    with pytest.raises(SDKError) as failure:
+        transport(path, request(), response, "fixture")
+    assert failure.value.code == expected

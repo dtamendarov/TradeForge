@@ -370,6 +370,7 @@ class MarketService:
         r.reason = reason
         if reason in (
             "INVALID_ORDER",
+            "MARKET_REQUEST_REJECTED",
             "SUBSCRIPTION_REJECTED",
             "PERMISSION_DENIED",
             "BAD_TOKEN",

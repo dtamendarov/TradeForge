@@ -25,6 +25,8 @@ def connect(api, sandbox=True):
     data = r.json()
     api.headers[HEADER] = data["session_id"]
     assert data["sandbox"] is sandbox and data["address"] == ENDPOINTS[sandbox]
+    if A in data["accounts"]:
+        post(api, "account", account_id=A)
     return data
 
 
@@ -103,10 +105,15 @@ def test_ti03_empty(env):
 
 
 def test_ti04_accounts(env):
-    api, _w = env
+    api, w = env
     connect(api)
     start(api)
     assert post(api, "account", account_id=A)["available"] == "20000"
+    assert api.post(ROOT + "account", json={"account_id": B}).status_code == 409
+    post(api, "disconnect", keep_orders=True)
+    connect(api)
+    w.orders["100000"][1].update(execution_report_status=3)
+    post(api, "account", account_id=A)
     snap = post(api, "account", account_id=B)
     assert snap["available"] == "7000" and not snap["positions"] and not snap["external"]
     assert api.post(ROOT + "account", json={"account_id": "other"}).status_code == 422
@@ -210,7 +217,10 @@ def test_ti12_disconnect(env):
     snapshot = post(api, "account", account_id=A)
     assert len(snapshot["recovered"]) == len(snapshot["external"]) == 1
     assert snapshot["external"][0]["external_id"] == "other"
-    assert not api.get(BASE).json() and w.calls["PostSandboxOrder"] == 1
+    assert (
+        api.get(BASE).json()[0]["versions"][0]["status"] == "INTERRUPTED"
+        and w.calls["PostSandboxOrder"] == 1
+    )
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
@@ -284,7 +294,7 @@ def test_ti22_stale(env):
     url, body, _ = ready(api)
     post(api, "disconnect")
     connect(api, False)
-    assert api.post(url + "/start", json=body, headers={HEADER: old}).status_code == 409
+    assert api.post(url + "/start", json=body, headers={HEADER: old}).status_code == 401
     assert not w.orders and not api.get(BASE).json()
 
 
@@ -293,7 +303,14 @@ def test_ti12_recovered_lock_and_warning(env):
     connect(api)
     start(api)
     post(api, "disconnect", keep_orders=True)
-    assert api.app.state.broker.history[-1].operation == "observation_lost"
+    assert (
+        api.app.state.database.conn.execute(
+            "SELECT data FROM events ORDER BY sequence DESC LIMIT 1"
+        )
+        .fetchone()[0]
+        .find("interrupt")
+        >= 0
+    )
     connect(api)
     post(api, "account", account_id=A)
     url, body, _ = ready(api)

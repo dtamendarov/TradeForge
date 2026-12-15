@@ -5,7 +5,12 @@ from uuid import UUID
 from packages.domain.mandates import Event, Key, Mandate, MandateState, Values
 
 
-class Store(Protocol):
+class Repository(Protocol):
+    def commit(self) -> None: ...
+    def occupied(self, key: Key) -> bool: ...
+
+
+class Store(Repository, Protocol):
     lock: RLock
     mandates: dict[UUID, Mandate]
     owners: dict[Key, tuple[UUID, UUID]]
@@ -15,6 +20,12 @@ class Store(Protocol):
 
 
 class MemoryStore:
+    def commit(self):
+        pass
+
+    def occupied(self, key):
+        return key in self.owners
+
     def __init__(self):
         self.lock = RLock()
         self.mandates = {}

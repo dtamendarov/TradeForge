@@ -1,11 +1,13 @@
 """Specialization of Engine for a single confirmed limit buy."""
 
+from datetime import datetime
+from decimal import Decimal
 from time import monotonic
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from packages.domain import SDKError
 from packages.domain.mandates import Problem, Status, now
-from packages.domain.trading import FINAL, Context
+from packages.domain.trading import FINAL, Context, Order
 from packages.domain.trading import Status as OrderStatus
 from packages.mandate_engine import Engine
 from packages.mandate_runtime.limit import TEMPLATE, LimitRuntime, definition
@@ -13,8 +15,7 @@ from packages.trading_sdk import Session
 
 
 class LimitEngine(Engine):
-    def __init__(self, sdk, adapter, store, archive):
-        self.archive = archive
+    def __init__(self, sdk, adapter, store):
         super().__init__(sdk, adapter.name, LimitRuntime(), store)
         self.adapter = adapter
         self.pending = {}
@@ -26,6 +27,8 @@ class LimitEngine(Engine):
         if body.template_id != TEMPLATE:
             raise SDKError("UNSUPPORTED_CAPABILITY")
         self.adapter.check_account(body.account_id)
+        if body.account_id != self.db.account:
+            raise SDKError("ACCOUNT_UNAVAILABLE")
         return super().create(definition(body.account_id, body.instrument_id), parameters)
 
     def edit(self, *args):
@@ -65,17 +68,7 @@ class LimitEngine(Engine):
     def start(self, mid, vid, revision, expected=None, *, confirmation=None):
         m = self._get(mid)
         v = m.find(vid)
-        if (
-            expected
-            or self.db.owners.get(m.key)
-            or any(
-                name == self.broker
-                and account == m.account_id
-                and o.context.instrument_id == m.instrument_id
-                and o.status not in FINAL
-                for (name, account, _), o in self.archive.items()
-            )
-        ):
+        if expected or self.db.occupied(m.key):
             raise Problem(
                 "INVALID_TRANSITION",
                 "Дождитесь исполнения или подтверждения отмены предыдущей заявки.",
@@ -95,12 +88,23 @@ class LimitEngine(Engine):
         super().start(mid, vid, revision)
         session = self.sdk.for_mandate(mid)
         key = str(uuid4())
-        v.execution = {"preview": current, "client_id": key, "status": "UNKNOWN", "filled_lots": 0}
+        v.execution = {
+            "preview": current,
+            "client_id": key,
+            "status": "UNKNOWN",
+            "filled_lots": 0,
+            "remaining_lots": current["lots"],
+            "created_at": now().isoformat(),
+            "uncertain": True,
+            "trades": [],
+        }
+        self._record(m, v, "intent", actor="system")
+        self.db.commit()
         try:
             order = self.runtime.submit(session, key, v.parameters, current["units"])
         except SDKError as exc:
             if exc.code != "ORDER_STATE_UNKNOWN":
-                v.execution.update(status="REJECTED")
+                v.execution.update(status="REJECTED", uncertain=False)
                 self._finish(m, v, Status.FAILED, "EXECUTION_ERROR", now())
                 v.message = str(exc)
                 return self.read(mid)
@@ -120,7 +124,12 @@ class LimitEngine(Engine):
             remaining_lots=order.lots - order.filled_lots,
             created_at=order.created_at.isoformat(),
         )
-        if order.status != OrderStatus.UNKNOWN:
+        detail["uncertain"] = order.status == OrderStatus.UNKNOWN
+        trades = {t["execution_id"]: t for t in detail.get("trades", [])}
+        trades.update(self.adapter.executions.get(order.client_id, {}))
+        detail["trades"] = list(trades.values())
+        v.observing = order.status not in FINAL
+        if order.status not in (OrderStatus.UNKNOWN, OrderStatus.CANCEL_PENDING):
             detail["checked_at"] = now().isoformat()
         v.message = detail.get("cancel_error")
         if changed:
@@ -135,6 +144,7 @@ class LimitEngine(Engine):
                 OrderStatus.CANCELLED: (Status.CANCELLED, "USER_CANCELLED"),
                 OrderStatus.REJECTED: (Status.FAILED, "EXECUTION_ERROR"),
             }[order.status]
+            self.db.owners.setdefault(m.key, (m.id, v.id))
             self._finish(m, v, status, reason, now())
             v.message = order.reason
         else:
@@ -142,6 +152,7 @@ class LimitEngine(Engine):
             self.pending[m.id] = session, order
             self.delay[m.id] = 5
             self.next_poll[m.id] = monotonic() + 5
+        self.db.commit()
         if changed and order.status != OrderStatus.UNKNOWN:
             try:
                 self.snapshots[m.account_id] = self.snapshots.get(
@@ -150,45 +161,123 @@ class LimitEngine(Engine):
             except SDKError as exc:
                 v.message = str(exc)
 
-    def poll(self, at):
-        for mid, (session, order) in tuple(self.pending.items()):
-            if at < self.next_poll[mid] or not self.adapter.is_ready():
-                continue
-            m = self._get(mid)
-            v = m.find(m.active_version_id)
-            try:
-                self.update(m, v, session.get_order(order.order_id))
-            except SDKError as exc:
-                v.message = str(exc)
-                self.delay[mid] = min(self.delay[mid] * 2, 60)
-                self.next_poll[mid] = at + self.delay[mid]
+    def read(self, mid):
+        m = super().read(mid)
+        for v in m.versions:
+            if v.status == Status.READY:
+                if self.db.occupied(m.key):
+                    v.blocked_reason = (
+                        "Инструмент занят. Дождитесь исполнения или подтверждения отмены."
+                    )
+                elif not (v.execution or {}).get("confirmation"):
+                    v.blocked_reason = "Проверьте версию заново."
+                else:
+                    v.can_start = True
+        return m
 
-    def cancel(self, mid, vid, revision):
+    def restore(self):
+        for m in self.db.mandates.values():
+            for v in m.versions:
+                d = v.execution or {}
+                if v.status != Status.INTERRUPTED or not d.get("client_id") or d["status"] in FINAL:
+                    continue
+                ctx = Context(
+                    broker_id=self.broker,
+                    account_id=m.account_id,
+                    instrument_id=m.instrument_id,
+                    mandate_id=str(m.id),
+                    version_id=str(v.id),
+                    generation=1,
+                )
+                order = Order(
+                    order_id=str(uuid4()),
+                    context=ctx,
+                    client_id=d["client_id"],
+                    external_id=d.get("external_id"),
+                    side="BUY",
+                    limit_price=Decimal(v.parameters["price"]),
+                    lots=v.parameters["lots"],
+                    filled_lots=d["filled_lots"],
+                    status=OrderStatus(d["status"]),
+                    created_at=datetime.fromisoformat(d["created_at"]),
+                    updated_at=now(),
+                )
+                self.pending[m.id] = (None, order)
+                self.delay[m.id] = 5
+                self.next_poll[m.id] = 0
+                d["uncertain"] = True
+                v.observing = True
+
+    def reconcile(self, mid, vid):
+        m = self._get(mid)
+        v = m.find(vid)
+        if mid not in self.pending or self.pending[mid][1].context.version_id != str(vid):
+            raise Problem("INVALID_TRANSITION", "Нет незавершённой заявки.")
+        session, order = self.pending[mid]
+        try:
+            actual = session.get_order(order.order_id) if session else self.adapter.reconcile(order)
+        except SDKError as exc:
+            v.message = "Результат уточняется. " + str(exc)
+            v.execution["uncertain"] = True
+            v.execution["last_error"] = exc.code
+            self.delay[mid] = min(self.delay[mid] * 2, 60)
+            self.next_poll[mid] = monotonic() + self.delay[mid]
+            self.db.commit()
+            if exc.code == "BAD_TOKEN":
+                raise
+        else:
+            v.execution.pop("last_error", None)
+            self.update(m, v, actual)
+        return self.read(mid)
+
+    def poll(self, at):
+        for mid, (_, order) in tuple(self.pending.items()):
+            if at >= self.next_poll[mid] and self.adapter.is_ready():
+                self.reconcile(mid, UUID(order.context.version_id))
+
+    def cancel(self, mid, vid, revision, confirmed=False):
         m = self._get(mid)
         v = m.find(vid)
         if v.status in (Status.CANCELLING, Status.COMPLETED, Status.CANCELLED):
             return self.read(mid)
         self._guard(m, revision)
-        if m.active_version_id != vid or mid not in self.pending:
+        interrupted = v.status == Status.INTERRUPTED
+        if mid not in self.pending or self.pending[mid][1].context.version_id != str(vid):
             raise Problem("INVALID_TRANSITION", "У версии нет активной заявки.")
+        if interrupted and not confirmed:
+            raise SDKError("CONFIRM_REQUIRED")
+        self.reconcile(mid, vid)
+        if mid not in self.pending:
+            return self.read(mid)
         session, order = self.pending[mid]
+        if v.execution["uncertain"] or order.status not in (
+            OrderStatus.NEW,
+            OrderStatus.PARTIALLY_FILLED,
+        ):
+            raise SDKError("ORDER_STATE_UNKNOWN")
+        if v.execution.get("cancel_requested"):
+            return self.read(mid)
+        v.execution["cancel_requested"] = True
+        self._record(m, v, "cancel_intent")
+        self.db.commit()
         try:
-            result = session.cancel_order(order.order_id)
+            result = (
+                session.cancel_order(order.order_id)
+                if session
+                else self.adapter.cancel_order(order.order_id)
+            )
         except SDKError as exc:
             v.message = str(exc)
             v.execution["cancel_error"] = v.message
+            if exc.code in ("PERMISSION_DENIED", "INVALID_ORDER"):
+                v.execution["cancel_requested"] = False
+            else:
+                v.execution["uncertain"] = True
             self._record(m, v, "cancel", result="rejected", reason=exc.code)
+            self.db.commit()
             raise
         v.execution.pop("cancel_error", None)
         if result.status == OrderStatus.CANCEL_PENDING:
-            self._record(m, v, "cancel", status=Status.CANCELLING)
+            self._record(m, v, "cancel", status=None if interrupted else Status.CANCELLING)
         self.update(m, v, result)
         return self.read(mid)
-
-    def detach(self):
-        for mid in self.pending:
-            m = self._get(mid)
-            v = m.find(m.active_version_id)
-            self._record(m, v, "observation_lost", actor="system")
-            self.db.owners.pop(m.key, None)
-            v.message = "Наблюдение прекращено. Заявка у брокера не отменялась."

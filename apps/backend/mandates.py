@@ -1,12 +1,12 @@
 from uuid import UUID
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import Field, PositiveInt, ValidationError, create_model
 
-from apps.backend.broker import Broker, session_id
+from apps.backend.broker import Broker, session_header, session_id
 from packages.domain.mandates import (
     Definition,
     Event,
@@ -26,6 +26,10 @@ class Create(Definition):
 
 class Command(Model):
     revision: PositiveInt = Field(strict=True)
+
+
+class Cancel(Command):
+    confirmed: bool = Field(default=False, strict=True)
 
 
 class Start(Command):
@@ -65,10 +69,11 @@ class Error(Model):
 
 
 CODES = {
+    401: "STALE_SESSION",
     404: "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
     409: "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
     422: "INVALID_PARAMETERS INVALID_DEFINITION",
-    503: "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE",
+    503: "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
 }
 
 
@@ -76,6 +81,7 @@ def register_mandates(app: FastAPI, broker: Broker):
     router = APIRouter(
         prefix="/api/v1/mandates",
         tags=["Поручения"],
+        dependencies=[Depends(session_header)],
         responses={code: {"model": Error, "description": names} for code, names in CODES.items()},
     )
 
@@ -191,14 +197,26 @@ def register_mandates(app: FastAPI, broker: Broker):
             )
 
     @router.post(
+        path + "/reconcile", summary="Повторить сверку связанной заявки без размещения и отмены"
+    )
+    def reconcile(request: Request, mid: UUID, vid: UUID) -> Mandate:
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            if engine is broker.mock:
+                engine.read(mid).find(vid)
+                raise Problem("INVALID_TRANSITION", "Нет заявки брокера.")
+            return engine.reconcile(mid, vid)
+
+    @router.post(
         path + "/cancel",
         responses={202: {"model": Mandate, "description": "Остановка не подтверждена"}},
     )
-    def cancel(
-        request: Request, mid: UUID, vid: UUID, body: Command, response: Response
-    ) -> Mandate:
+    def cancel(request: Request, mid: UUID, vid: UUID, body: Cancel, response: Response) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
-            card = engine.cancel(mid, vid, body.revision)
+            card = (
+                engine.cancel(mid, vid, body.revision)
+                if engine is broker.mock
+                else engine.cancel(mid, vid, body.revision, body.confirmed)
+            )
             if card.find(vid).status == Status.CANCELLING:
                 response.status_code = 202
             return card

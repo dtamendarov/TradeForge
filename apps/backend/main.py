@@ -11,9 +11,9 @@ from adapters.t_invest import ENDPOINTS, TInvest, Transport
 from apps.backend.broker import Broker, register_broker
 from apps.backend.mandates import register_mandates
 from apps.backend.routes import register_routes
+from apps.backend.storage import Database, SQLiteStore, StorageError
 from packages.mandate_engine import Engine
 from packages.mandate_engine.authority import EngineAuthority
-from packages.mandate_engine.ports import MemoryStore
 from packages.mandate_runtime import DemoRuntime
 from packages.trading_sdk import BrokerAdapter, TradingSDK
 
@@ -27,7 +27,10 @@ async def lifespan(app):
 
     def worker():
         while not done.wait(1):
-            broker.poll()
+            try:
+                broker.poll()
+            except StorageError:
+                return
 
     thread = Thread(target=worker, daemon=True)
     thread.start()
@@ -35,8 +38,12 @@ async def lifespan(app):
         yield
     finally:
         done.set()
-        broker.close()
-        thread.join()
+        try:
+            broker.close("RESTART")
+        finally:
+            thread.join()
+            if hasattr(broker.database, "conn"):
+                broker.database.conn.close()
 
 
 def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> FastAPI:
@@ -51,12 +58,21 @@ def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> 
     with (Path(__file__).resolve().parents[2] / "pyproject.toml").open("rb") as source:
         version = tomllib.load(source)["project"]["version"]
     app = FastAPI(title="TradeForge", version=version, lifespan=lifespan)
-    store = MemoryStore()
+    db = Database()
+    app.state.database = db
+    store = SQLiteStore(db, None)
+    if not db.error:
+        try:
+            store.profile = db.profile(adapter.name, {}, {"dataset": "demo-v1"})
+            with db.transaction():
+                store.load(None)
+        except StorageError as exc:
+            db.error = str(exc)
     sdk = TradingSDK(adapter, EngineAuthority(store))
     register_routes(app, sdk, adapter.name, adapter.is_ready)
     app.state.engine = Engine(sdk, adapter.name, DemoRuntime(), store)
     app.state.broker = Broker(
-        app.state.engine, lambda sandbox, token: TInvest(sandbox, token, transport), ENDPOINTS
+        app.state.engine, lambda sandbox, token: TInvest(sandbox, token, transport), ENDPOINTS, db
     )
     register_broker(app, app.state.broker)
     register_mandates(app, app.state.broker)

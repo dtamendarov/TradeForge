@@ -77,7 +77,7 @@ def studio():
 
 
 @pytest.mark.parametrize("sandbox", [True, False])
-def test_ti19_ti21(studio, sandbox):
+def test_ti19_ti21_p23(studio, sandbox):
     p, wire = studio
 
     def click(label):
@@ -112,6 +112,7 @@ def test_ti19_ti21(studio, sandbox):
     click("Подключить песочницу" if sandbox else "Подключить реальный счёт")
     env = "Песочница" if sandbox else "Реальный счёт"
     expect(toggle).to_be_disabled()
+    find("[name=brokerAccount]").select_option("account-101")
     expect(find("dialog")).to_contain_text("Доступно")
     if not sandbox:
         expect(find("[data-act=deposit],[data-act=open]")).to_have_count(0)
@@ -140,11 +141,37 @@ def test_ti19_ti21(studio, sandbox):
     click("Запустить")
     click("Подтвердить покупку")
     expect(find("#orders")).to_contain_text("Выставлена", timeout=12000)
-    click("Отменить исполнение")
+    if sandbox:
+        find("header .mode").click()
+        click("Отключить")
+        click("Отключить с сохранением заявок")
+        expect(toggle).to_be_enabled()
+        token.fill("fixture")
+        click("Подключить песочницу")
+        find("[name=brokerAccount]").select_option("account-101")
+        expect(find("dialog")).to_contain_text("Доступно")
+        click("Готово")
+        expect(find(".headline")).to_contain_text("Исполнение прервано")
+        expect(find("#fields")).to_contain_text("Алгоритм остановлен", timeout=12000)
+        click("Повторить сверку")
+        click("Отменить заявку")
+    else:
+        click("Отменить исполнение")
     click("Подтвердить отмену")
+    if sandbox:
+        click("Заявки")
     expect(find("#orders")).to_contain_text("Отменена", timeout=18000)
     assert len(wire.orders) == 1
     capture("cancelled")
+    find("[name=account]").select_option("account-202")
+    expect(find(".identity")).to_have_count(0)
+    click("Агент")
+    expect(find(".fullAgent")).not_to_contain_text("DEMO")
+    p.reload()
+    expect(find("[name=account]")).to_have_value("account-202")
+    click("Студия")
+    find("[name=account]").select_option("account-101")
+    expect(find(".headline")).to_contain_text("Отменена")
     find("header .mode").click()
     click("Отключить")
     expect(toggle).to_be_enabled()

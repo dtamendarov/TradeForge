@@ -1,0 +1,389 @@
+"""Single-process SQLite unit of work. No broker I/O inside a transaction."""
+
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from threading import RLock
+from uuid import uuid4
+
+from packages.domain.mandates import Event, Mandate, MandateState, MandateVersion, Status, now
+from packages.mandate_engine.ports import MemoryStore
+
+KEY_ERROR = "Ключ установки отсутствует или не подходит. Восстановите ключ этой базы"
+DB_ERROR = (
+    "Хранилище недоступно. Проверьте базу, права и свободное место. Торговые команды остановлены."
+)
+ACTIVE = {Status.STARTING, Status.RUNNING, Status.CANCELLING}
+FINAL = {"CANCELLED", "FILLED", "REJECTED"}
+
+
+class StorageError(Exception):
+    pass
+
+
+def canonical(obj):
+    # RFC 8785 subset: fixed ASCII field names, strings, bools and format integer 1.
+    return json.dumps(
+        obj, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+    )
+
+
+def fingerprint(key, adapter, credentials, parameters):
+    message = canonical(
+        {"version": 1, "adapter_id": adapter, "credentials": credentials, "parameters": parameters}
+    )
+    return hmac.digest(key, message.encode(), "sha256")
+
+
+def interrupt(m, reason, events):
+    for v in m.versions:
+        if v.status not in ACTIVE:
+            continue
+        v.interrupted_from = v.status
+        v.interrupted_at = now()
+        v.interruption_reason = reason
+        v.status = Status.INTERRUPTED
+        v.observing = False
+        if v.execution and v.execution.get("client_id"):
+            v.execution["uncertain"] = True
+        m.active_version_id = None
+        m.revision += 1
+        m.updated_at = v.interrupted_at
+        events.append(
+            Event(
+                mandate_id=m.id,
+                version_id=v.id,
+                operation="interrupt",
+                result="ok",
+                actor="system",
+                before=v.interrupted_from,
+                after=v.status,
+                reason=reason,
+            )
+        )
+
+
+class Database:
+    def __init__(self):
+        self.lock = RLock()
+        self.error = None
+        self.path = Path(os.getenv("TRADEFORGE_DB", ".tradeforge/data/tradeforge.sqlite3"))
+        key = Path(os.getenv("TRADEFORGE_KEY", ".tradeforge/secrets/installation.key"))
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fresh = not self.path.exists()
+            if fresh and key.exists():
+                raise StorageError("База отсутствует. Восстановите её вместе с ключом установки.")
+            if not fresh and (not key.is_file() or key.stat().st_mode & 0o077):
+                raise StorageError(KEY_ERROR)
+            self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.execute("PRAGMA synchronous=FULL")
+            with self.transaction() as c:
+                if fresh:
+                    key.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    with os.fdopen(
+                        os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+                    ) as file:
+                        file.write(secrets.token_bytes(32))
+                        file.flush()
+                        os.fsync(file.fileno())
+                self.key = key.read_bytes()
+                if len(self.key) != 32:
+                    raise StorageError(KEY_ERROR)
+                if fresh:
+                    self.migrate(c)
+                    uid = str(uuid4())
+                    c.execute("INSERT INTO installation VALUES(?,?)", (uid, self.mac(uid)))
+                uid, check = c.execute("SELECT id,check_mac FROM installation").fetchone()
+                if not hmac.compare_digest(check, self.mac(uid)):
+                    raise StorageError(KEY_ERROR)
+                if not fresh:
+                    self.migrate(c)
+                if (
+                    c.execute("PRAGMA quick_check").fetchone() != ("ok",)
+                    or c.execute("PRAGMA foreign_key_check").fetchone()
+                ):
+                    raise StorageError(DB_ERROR)
+                for table in (
+                    "profiles",
+                    "mandates",
+                    "versions",
+                    "orders",
+                    "trades",
+                    "events",
+                    "reservations",
+                ):
+                    c.execute(f"SELECT * FROM {table} LIMIT 0")
+                for profile, account in c.execute(
+                    "SELECT DISTINCT profile,account FROM mandates"
+                ).fetchall():
+                    store = SQLiteStore(self, profile)
+                    store.load(account)
+                    for m in store.mandates.values():
+                        if any(v.status in ACTIVE for v in m.versions):
+                            events = []
+                            interrupt(m, "RESTART", events)
+                            store.write(c, [m], events)
+        except (StorageError, sqlite3.Error, OSError, ValueError, TypeError) as exc:
+            self.error = str(exc) if isinstance(exc, StorageError) else DB_ERROR
+            if hasattr(self, "conn"):
+                self.conn.close()
+
+    def migrate(self, c):
+        version = c.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            for statement in Path(__file__).with_name("001.sql").read_text().split(";"):
+                if statement.strip():
+                    c.execute(statement)
+        elif version != 1:
+            raise StorageError("Несовместимая версия базы. Восстановите резервную копию.")
+
+    def mac(self, uid):
+        return hmac.digest(self.key, ("TradeForge installation v1:" + uid).encode(), "sha256")
+
+    def check(self):
+        if self.error:
+            raise StorageError(self.error)
+
+    @contextmanager
+    def transaction(self):
+        with self.lock:
+            self.check()
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                yield self.conn
+                self.conn.commit()
+            except BaseException as exc:
+                try:
+                    if self.conn.in_transaction:
+                        self.conn.rollback()
+                except sqlite3.Error:
+                    self.error = DB_ERROR
+                if isinstance(
+                    exc, (sqlite3.Error, OSError, ValueError, TypeError, KeyError, AttributeError)
+                ):
+                    self.error = DB_ERROR
+                    raise StorageError(DB_ERROR) from None
+                raise
+
+    def profile(self, adapter, credentials, parameters):
+        self.check()
+        digest = fingerprint(self.key, adapter, credentials, parameters)
+        instant = now().isoformat()
+        with self.transaction() as c:
+            return c.execute(
+                """INSERT INTO profiles VALUES(?,1,?,?,?,?,?)
+            ON CONFLICT(format,fingerprint) DO UPDATE SET last_login=excluded.last_login RETURNING id""",
+                (str(uuid4()), digest, adapter, canonical(parameters), instant, instant),
+            ).fetchone()[0]
+
+
+class SQLiteStore(MemoryStore):
+    """One authorized account (or the autonomous local Mock dataset)."""
+
+    def __init__(self, database, profile):
+        super().__init__()
+        self.database = database
+        self.profile = profile
+        self.account = None
+        self.saved = {}
+        self.saved_generations = {}
+        self.recorded = set()
+
+    def occupied(self, key):
+        with self.database.transaction() as c:
+            return bool(
+                c.execute(
+                    "SELECT 1 FROM reservations WHERE broker=? AND account=? AND instrument=?", key
+                ).fetchone()
+            )
+
+    def load(self, account):
+        self.account = account
+        c = self.database.conn
+        rows = c.execute(
+            "SELECT id,definition FROM mandates WHERE profile=? AND (? IS NULL OR account=?) ORDER BY rowid",
+            (self.profile, account, account),
+        )
+        for mid, raw in rows.fetchall():
+            m = Mandate.model_validate_json(raw)
+            for data, snapshot in c.execute(
+                "SELECT data,snapshot FROM versions WHERE mandate=? ORDER BY number", (mid,)
+            ):
+                v = MandateVersion.model_validate_json(data)
+                if v.snapshot_schema == 1:
+                    try:
+                        state = MandateState.model_validate_json(snapshot)
+                        if any(
+                            k not in m.state_schema or type(val) != type(m.state_schema[k])
+                            for k, val in state.state.items()
+                        ):
+                            raise ValueError
+                        v.state = state.state
+                        v.phase = state.phase
+                    except ValueError:
+                        v.snapshot_schema = 0
+                if v.snapshot_schema != 1:
+                    v.message = "Несовместимая схема состояния. Доступен только просмотр."
+                row = c.execute("SELECT facts FROM orders WHERE version=?", (str(v.id),)).fetchone()
+                if row:
+                    v.execution = json.loads(row[0])
+                    v.execution["trades"] = [
+                        json.loads(t[0])
+                        for t in c.execute(
+                            "SELECT data FROM trades WHERE client_id=? ORDER BY rowid",
+                            (v.execution["client_id"],),
+                        )
+                    ]
+                m.versions.append(v)
+            self.mandates[m.id] = m
+            if m.active_version_id:
+                self.owners[m.key] = (m.id, m.active_version_id)
+            self.saved[m.id] = m.model_copy(deep=True)
+        self.events = [
+            Event.model_validate_json(data)
+            for (data,) in c.execute(
+                """SELECT e.data FROM events e JOIN mandates m ON m.id=e.mandate
+            WHERE m.profile=? AND (? IS NULL OR m.account=?) ORDER BY e.sequence""",
+                (self.profile, account, account),
+            )
+        ]
+        self.recorded = {e.id for e in self.events}
+
+    def write(self, c, items, events):
+        instant = now().isoformat()
+        for m in items:
+            c.execute(
+                "DELETE FROM reservations WHERE version IN (SELECT id FROM versions WHERE mandate=?)",
+                (str(m.id),),
+            )
+        for m in items:
+            mid = str(m.id)
+            c.execute(
+                """INSERT INTO mandates VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            account=excluded.account,instrument=excluded.instrument,revision=excluded.revision,definition=excluded.definition""",
+                (
+                    mid,
+                    self.profile,
+                    m.account_id,
+                    m.instrument_id,
+                    m.revision,
+                    m.model_dump_json(exclude={"script_hash", "versions"}),
+                ),
+            )
+            for v in m.versions:
+                vid = str(v.id)
+                facts = (v.execution or {}).copy()
+                if "preview" in facts:
+                    facts["preview"] = {
+                        k: x for k, x in facts["preview"].items() if k != "available"
+                    }
+                data = v.model_dump(
+                    mode="json",
+                    exclude={
+                        "state",
+                        "phase",
+                        "execution",
+                        "observing",
+                        "can_start",
+                        "blocked_reason",
+                    },
+                )
+                if facts and "client_id" not in facts:
+                    data["execution"] = facts
+                snapshot = canonical({"state": v.state, "phase": v.phase})
+                c.execute(
+                    """INSERT INTO versions VALUES(?,?,?,1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+                 revision=revision+1,status=excluded.status,data=excluded.data,
+                 snapshot=CASE WHEN ?=1 THEN excluded.snapshot ELSE snapshot END,saved=excluded.saved
+                 WHERE versions.data!=excluded.data OR (versions.snapshot!=excluded.snapshot AND ?=1)""",
+                    (
+                        vid,
+                        mid,
+                        v.version,
+                        v.status,
+                        canonical(data),
+                        snapshot,
+                        instant,
+                        v.snapshot_schema,
+                        v.snapshot_schema,
+                    ),
+                )
+                if "client_id" in facts:
+                    trades = facts.pop("trades", [])
+                    c.execute(
+                        """INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET
+                    broker_number=excluded.broker_number,facts=excluded.facts""",
+                        (
+                            facts["client_id"],
+                            vid,
+                            facts.get("external_id"),
+                            m.instrument_id,
+                            "BUY",
+                            "LIMIT",
+                            v.parameters["price"],
+                            v.parameters["lots"],
+                            canonical(facts),
+                        ),
+                    )
+                    for trade in trades:
+                        c.execute(
+                            "INSERT INTO trades VALUES(?,?,?) ON CONFLICT DO NOTHING",
+                            (facts["client_id"], trade["execution_id"], canonical(trade)),
+                        )
+                if v.status in ACTIVE or ("client_id" in facts and facts["status"] not in FINAL):
+                    c.execute(
+                        "INSERT INTO reservations VALUES(?,?,?,?,?)",
+                        (*m.key, vid, facts.get("status", v.status)),
+                    )
+        for event in events:
+            c.execute(
+                "INSERT INTO events(id,mandate,version,data) VALUES(?,?,?,?)",
+                (
+                    str(event.id),
+                    str(event.mandate_id),
+                    str(event.version_id),
+                    event.model_dump_json(),
+                ),
+            )
+
+    def commit(self):
+        with self.lock:
+            self.database.check()
+            changed = [
+                m
+                for m in self.mandates.values()
+                if m.key not in self.busy and self.saved.get(m.id) != m
+            ]
+            events = [
+                e
+                for e in self.events
+                if e.id not in self.recorded and self.mandates[e.mandate_id].key not in self.busy
+            ]
+            if not changed and not events:
+                return
+            try:
+                with self.database.transaction() as c:
+                    self.write(c, changed, events)
+            except StorageError:
+                for m in changed:
+                    self.owners.pop(m.key, None)
+                    self.generations[m.key] = self.saved_generations.get(m.key, 0)
+                for m in changed:
+                    if m.id in self.saved:
+                        original = self.saved[m.id].model_copy(deep=True)
+                        self.mandates[m.id] = original
+                        if original.active_version_id:
+                            self.owners[original.key] = (m.id, original.active_version_id)
+                    else:
+                        self.mandates.pop(m.id, None)
+                self.events = [e for e in self.events if e not in events]
+                raise
+            self.saved_generations.update({m.key: self.generations.get(m.key, 0) for m in changed})
+            self.saved.update({m.id: m.model_copy(deep=True) for m in changed})
+            self.recorded.update(e.id for e in events)

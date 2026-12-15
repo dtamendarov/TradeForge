@@ -39,7 +39,7 @@ def request(client, command):
     version = f"{card}/versions/{UUID(command['vid'])}"
     if action == "save":
         return client.patch(version, json=body)
-    if action in ("validate", "start", "replace", "cancel"):
+    if action in ("validate", "start", "replace", "cancel", "reconcile"):
         return client.post(f"{version}/{action}", json=body)
     raise ValueError("Неизвестная команда")
 
@@ -72,6 +72,11 @@ def exchange(client, command, seen):
                 command.get("body", {}).pop("token", None)
     try:
         broker = client.get("/api/v1/broker/session").raise_for_status().json()
+        result["broker"] = broker
+        if action not in ("broker-connect", "broker-disconnect") and command.get(
+            "sid"
+        ) != broker.get("session_id"):
+            result.pop("reply", None)
         if broker.get("session_id"):
             client.headers["X-TradeForge-Session"] = broker["session_id"]
         else:

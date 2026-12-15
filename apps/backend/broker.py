@@ -4,18 +4,17 @@ from contextlib import contextmanager
 from decimal import Decimal
 from threading import RLock
 from time import monotonic
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr, StrictBool
 
+from apps.backend.storage import SQLiteStore, StorageError, interrupt
 from packages.domain import SDKError
 from packages.domain.mandates import Model, Text
-from packages.domain.trading import FINAL
 from packages.mandate_engine.authority import EngineAuthority
 from packages.mandate_engine.limit import LimitEngine
-from packages.mandate_engine.ports import MemoryStore
 from packages.trading_sdk import TradingSDK
 
 
@@ -32,6 +31,10 @@ class Account(Model):
     account_id: Text
 
 
+class SelectAccount(Account):
+    defer_reconciliation: StrictBool = False
+
+
 class Deposit(Account):
     amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
 
@@ -44,56 +47,75 @@ class Selection(Account):
     instrument_id: Text
 
 
+class BrokerStatus(Model):
+    connected: bool
+    session_id: str | None
+    error: str | None
+    endpoints: dict[str, str]
+    selected_account: str | None = None
+    sandbox: bool | None = None
+    address: str | None = None
+    accounts: dict[str, str] = Field(default_factory=dict)
+    active: list[dict] = Field(default_factory=list)
+    snapshots: dict[str, dict] = Field(default_factory=dict)
+
+
+def session_header(
+    session: str | None = Header(
+        default=None,
+        alias="X-TradeForge-Session",
+        description="Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+    ),
+):
+    return session
+
+
 def session_id(request):
     return request.headers.get("X-TradeForge-Session")
 
 
 class Broker:
-    def __init__(self, mock, factory, endpoints):
+    def __init__(self, mock, factory, endpoints, database):
         self.mock = mock
         self.factory = factory
         self.endpoints = endpoints
+        self.database = database
         self.lock = RLock()
-        self.sid = None
-        self.live = None
-        self.archive = {}
-        self.tickers = {}
-        self.history = []
+        self.sid = self.live = self.error = None
         self.commands = set()
-        self.error = None
 
     def _active(self):
-        rows = [
+        return [
             {
                 "ticker": self.live.db.mandates[mid].ticker,
-                "account_id": o.context.account_id,
-                "status": o.status.value,
-                "lots": o.lots,
-                "filled_lots": o.filled_lots,
+                "account_id": order.context.account_id,
+                "status": order.status.value,
+                "lots": order.lots,
+                "filled_lots": order.filled_lots,
             }
-            for mid, (_, o) in self.live.pending.items()
+            for mid, (_, order) in self.live.pending.items()
         ]
 
-        adapter = self.live.adapter
-        for (name, account, _), order in self.archive.items():
-            if name == adapter.name and account in adapter.accounts and order.status not in FINAL:
-                rows.append(
-                    {
-                        "ticker": self.tickers[order.client_id],
-                        "account_id": account,
-                        "status": order.status.value,
-                        "lots": order.lots,
-                        "filled_lots": order.filled_lots,
-                    }
-                )
-        return rows
+    @staticmethod
+    def recovered(engine):
+        return [
+            {
+                "ticker": m.ticker,
+                "status": "UNKNOWN" if v.execution.get("uncertain") else v.execution["status"],
+                "lots": v.parameters["lots"],
+                "filled_lots": v.execution["filled_lots"],
+            }
+            for m in engine.db.mandates.values()
+            for v in m.versions
+            if v.interrupted_at and (v.execution or {}).get("client_id")
+        ]
 
     def status(self):
         with self.lock:
             result = {
                 "connected": bool(self.live),
                 "session_id": self.sid,
-                "error": self.error,
+                "error": self.database.error or self.error,
                 "endpoints": {"sandbox": self.endpoints[True], "production": self.endpoints[False]},
             }
             if self.live:
@@ -102,60 +124,100 @@ class Broker:
                     sandbox=a.sandbox,
                     address=a.address,
                     accounts=a.accounts.copy(),
+                    selected_account=self.live.db.account,
                     active=self._active(),
-                    snapshots=self.live.snapshots.copy(),
+                    snapshots={
+                        account: snapshot | {"recovered": self.recovered(self.live)}
+                        for account, snapshot in self.live.snapshots.items()
+                    },
                 )
             return result
 
+    def engine(self, a, profile, account=None):
+        store = SQLiteStore(self.database, profile)
+        if account:
+            with self.database.transaction():
+                store.load(account)
+        e = LimitEngine(TradingSDK(a, EngineAuthority(store)), a, store)
+        e.restore()
+        return e
+
     def connect(self, body):
         with self.lock:
+            self.database.check()
             if self.live:
                 raise SDKError("SESSION_ACTIVE")
-            token = body.token.get_secret_value().strip()
-            if not token or not token.isascii() or not token.isprintable():
+            token = body.token.get_secret_value()
+            if (
+                not token
+                or token != token.strip()
+                or not token.isascii()
+                or not token.isprintable()
+            ):
                 raise SDKError("BAD_TOKEN")
             a = self.factory(body.sandbox, token)
             try:
                 if a.sandbox is not body.sandbox or a.address != self.endpoints[body.sandbox]:
                     raise SDKError("ENV_MISMATCH")
                 a.load_accounts()
-            except SDKError:
+                profile = self.database.profile(a.adapter_id, {"token": token}, a.identity)
+                self.live = self.engine(a, profile)
+            except Exception:
                 a.close()
                 raise
-            store = MemoryStore()
-            self.live = LimitEngine(TradingSDK(a, EngineAuthority(store)), a, store, self.archive)
             self.sid = str(uuid4())
             self.error = None
             return self.status()
 
-    def close(self, reason=None):
+    def close(self, reason="DISCONNECT"):
         with self.lock:
-            if self.live:
-                engine = self.live
-                engine.detach()
-                self.history.extend(engine.db.events)
-                for mid, (_, order) in engine.pending.items():
-                    self.tickers[order.client_id] = engine.db.mandates[mid].ticker
-                    ctx = order.context
-                    self.archive[ctx.broker_id, ctx.account_id, order.client_id] = order
-                engine.adapter.close()
-            self.sid = self.live = None
-            self.commands.clear()
-            self.error = reason
+            if not self.live:
+                return
+            e = self.live
+            try:
+                e.db.owners.clear()
+                for m in e.db.mandates.values():
+                    interrupt(m, reason, e.db.events)
+                e.db.commit()
+            finally:
+                self.live = self.sid = None
+                self.commands.clear()
+                self.error = str(SDKError("BAD_TOKEN")) if reason == "AUTH_LOST" else None
+                e.adapter.close()
 
     @contextmanager
     def scope(self, sid, *, allow_mock=False):
+        self.database.check()
         if allow_mock and sid is None and self.live is None:
-            yield self.mock
+            try:
+                yield self.mock
+            finally:
+                self.mock.db.commit()
             return
         with self.lock:
             if sid != self.sid or not self.live:
                 raise SDKError("STALE_SESSION")
             try:
-                yield self.live or self.mock
+                yield self.live
+                if self.live:
+                    self.live.db.commit()
+            except StorageError:
+                uncertain = (
+                    any(
+                        (v.execution or {}).get("uncertain")
+                        for m in self.live.db.mandates.values()
+                        for v in m.versions
+                    )
+                    if self.live
+                    else False
+                )
+                if uncertain:
+                    self.database.error = "Результат уточняется. " + str(self.database.error)
+                self.close("STORAGE_ERROR")
+                raise
             finally:
                 if self.live and not self.live.adapter.is_ready():
-                    self.close(str(SDKError("BAD_TOKEN")))
+                    self.close("AUTH_LOST")
                     raise SDKError("BAD_TOKEN")
 
     def once(self, request):
@@ -169,53 +231,43 @@ class Broker:
         with self.lock:
             if not self.live:
                 return
-            self.live.poll(monotonic())
+            try:
+                self.live.poll(monotonic())
+            except (SDKError, StorageError):
+                if self.database.error:
+                    self.close("STORAGE_ERROR")
+                    return
             if not self.live.adapter.is_ready():
-                self.close(str(SDKError("BAD_TOKEN")))
+                self.close("AUTH_LOST")
 
-    def account(self, engine, account):
+    def account(self, engine, account, defer=False):
         a = engine.adapter
+        a.load_accounts()
+        if engine.db.account and engine.db.account not in a.accounts:
+            self.close("AUTH_LOST")
+            raise SDKError("ACCOUNT_UNAVAILABLE")
+        a.check_account(account)
+        if account != engine.db.account:
+            if engine.pending:
+                raise SDKError("ACTIVE_ACCOUNT")
+            self.live = engine = self.engine(a, engine.db.profile, account)
+        for mid, (session, order) in tuple(engine.pending.items()):
+            if session is None and not defer:
+                engine.reconcile(mid, UUID(order.context.version_id))
         snapshot = a.snapshot(account)
         rows = a.active_orders(account)
-        known = {
-            order.client_id: order
-            for _, order in engine.pending.values()
-            if order.context.account_id == account
-        }
-        recovered = []
-        for key, order in tuple(self.archive.items()):
-            if key[:2] != (a.name, account):
-                continue
-            known[order.client_id] = order
-            try:
-                current = order if order.status in FINAL else a.reconcile(order)
-            except SDKError as exc:
-                if exc.code == "BAD_TOKEN":
-                    raise
-                recovered.append(
-                    {
-                        "ticker": self.tickers[order.client_id],
-                        "status": "UNKNOWN",
-                        "lots": order.lots,
-                        "filled_lots": order.filled_lots,
-                    }
-                )
-                continue
-            self.archive[key] = current
-            known[current.client_id] = current
-            recovered.append(
-                {
-                    "status": current.status,
-                    "lots": current.lots,
-                    "filled_lots": current.filled_lots,
-                    "ticker": self.tickers[order.client_id],
-                }
-            )
-        ids = {o.external_id for o in known.values() if o.external_id}
+        known = [
+            (m, v.execution)
+            for m in engine.db.mandates.values()
+            for v in m.versions
+            if (v.execution or {}).get("client_id")
+        ]
+        ids = {d["external_id"] for _, d in known if d.get("external_id")}
+        keys = {d["client_id"] for _, d in known}
         snapshot.update(
-            recovered=recovered,
+            recovered=self.recovered(engine),
             external=[
-                x for x in rows if x["client_id"] not in known and x["external_id"] not in ids
+                x for x in rows if x["client_id"] not in keys and x["external_id"] not in ids
             ],
         )
         engine.snapshots[account] = snapshot
@@ -223,7 +275,19 @@ class Broker:
 
 
 def register_broker(app, broker):
-    router = APIRouter(prefix="/api/v1/broker")
+    router = APIRouter(
+        prefix="/api/v1/broker",
+        dependencies=[Depends(session_header)],
+        responses={
+            401: {"description": "Сессия устарела или токен недействителен"},
+            409: {"description": "Конфликт сессии или активные заявки"},
+            503: {"description": "Хранилище или источник недоступны"},
+        },
+    )
+
+    @app.exception_handler(StorageError)
+    async def unavailable(request, exc):
+        return JSONResponse({"code": "STORAGE_UNAVAILABLE", "message": str(exc)}, status_code=503)
 
     @app.exception_handler(SDKError)
     async def failure(request, exc):
@@ -232,7 +296,8 @@ def register_broker(app, broker):
             status_code={
                 "BAD_TOKEN": 401,
                 "PERMISSION_DENIED": 403,
-                "STALE_SESSION": 409,
+                "STALE_SESSION": 401,
+                "ACTIVE_ACCOUNT": 409,
                 "SESSION_ACTIVE": 409,
                 "RATE_LIMIT": 429,
                 "DISCONNECT_WARNING": 409,
@@ -240,11 +305,11 @@ def register_broker(app, broker):
             }.get(exc.code, 422),
         )
 
-    @router.get("/session")
+    @router.get("/session", response_model=BrokerStatus, response_model_exclude_unset=True)
     def session():
         return broker.status()
 
-    @router.post("/connect")
+    @router.post("/connect", response_model=BrokerStatus, response_model_exclude_unset=True)
     def connect(body: Connect):
         return broker.connect(body)
 
@@ -268,22 +333,28 @@ def register_broker(app, broker):
         with broker.scope(session_id(request)) as e:
             if not e.adapter.sandbox:
                 raise SDKError("UNSUPPORTED_CAPABILITY")
+            if e.pending:
+                raise SDKError("ACTIVE_ACCOUNT")
             broker.once(request)
-            return {"account_id": e.adapter.open_account()}
+            account = e.adapter.open_account()
+            broker.account(e, account)
+            return {"account_id": account}
 
     @router.post("/deposit")
     def deposit(request: Request, body: Deposit):
         with broker.scope(session_id(request)) as e:
             if not e.adapter.sandbox:
                 raise SDKError("UNSUPPORTED_CAPABILITY")
+            if body.account_id != e.db.account:
+                raise SDKError("ACCOUNT_UNAVAILABLE")
             broker.once(request)
             e.adapter.deposit(body.account_id, body.amount)
             return broker.account(e, body.account_id)
 
     @router.post("/account")
-    def account(request: Request, body: Account):
+    def account(request: Request, body: SelectAccount):
         with broker.scope(session_id(request)) as e:
-            return broker.account(e, body.account_id)
+            return broker.account(e, body.account_id, body.defer_reconciliation)
 
     @router.post("/search")
     def search(request: Request, body: Search):
@@ -293,6 +364,8 @@ def register_broker(app, broker):
     @router.post("/select")
     def select(request: Request, body: Selection):
         with broker.scope(session_id(request)) as e:
+            if e.db.account != body.account_id:
+                raise SDKError("ACCOUNT_UNAVAILABLE")
             e.adapter.check_account(body.account_id)
             share = e.sdk.get_instrument(body.instrument_id)
             return {

@@ -7,9 +7,14 @@ services:
   backend:
     <<: *app
     environment:
+      TRADEFORGE_DB: /data/tradeforge.sqlite3
+      TRADEFORGE_KEY: /keys/installation.key
       BROKER_ADAPTER: ${BROKER_ADAPTER-mock}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       BUILD_ID: ${BUILD_ID:-local}
+    volumes:
+      - records:/data
+      - installation:/keys
     command: ["sh", "-c", 'exec uvicorn apps.backend.main:create_app --factory --host 0.0.0.0 --port 8000 --log-level "$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
     ports:
       - "127.0.0.1:8000:8000"
@@ -29,3 +34,7 @@ services:
     command: ["sh", "-c", 'exec streamlit run apps/frontend/main.py --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false --logger.level="$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
     ports:
       - "127.0.0.1:8501:8501"
+
+volumes:
+  records:
+  installation:

@@ -1,6 +1,7 @@
 const statuses = {
   DRAFT: "Черновик",
   READY: "Готова",
+  INTERRUPTED: "Исполнение прервано",
   RUNNING: "В работе",
   STARTING: "Запускается",
   CANCELLING: "Отменяется",
@@ -9,6 +10,10 @@ const statuses = {
   COMPLETED: "Завершена",
 };
 const reasons = {
+  RESTART: "Перезапуск Backend",
+  DISCONNECT: "Отключение пользователя",
+  AUTH_LOST: "Утрачена авторизация",
+  STORAGE_ERROR: "Ошибка хранилища",
   USER_CANCELLED: "Отменено пользователем",
   VERSION_REPLACED: "Замена версии",
   MANDATE_REPLACED: "Замена поручения",
@@ -16,6 +21,9 @@ const reasons = {
   ALGORITHM_COMPLETED: "Алгоритм завершён",
 };
 const operations = {
+  interrupt: "Исполнение прервано",
+  intent: "Записано намерение покупки",
+  cancel_intent: "Запрошена отмена",
   broker_new: "Заявка выставлена",
   broker_partially_filled: "Частичное исполнение",
   broker_filled: "Заявка исполнена",
@@ -42,9 +50,9 @@ const groupNames = ["В работе", "Черновики", "Архив"];
 const editable = (v) => v && ["DRAFT", "READY"].includes(v.status);
 const version = (m, id) => m?.versions.find((v) => v.id === id);
 const active = (m) => version(m, m?.active_version_id);
-const preferred = (m) => active(m) || m.versions.at(-1);
+const preferred = (m) => active(m) || m.versions.find((v) => v.observing) || m.versions.at(-1);
 const group = (m) =>
-  m.versions.some((v) => ["RUNNING", "STARTING", "CANCELLING"].includes(v.status))
+  m.versions.some((v) => v.observing || ["RUNNING", "STARTING", "CANCELLING"].includes(v.status))
     ? 0
     : m.versions.some(editable)
       ? 1

@@ -10,6 +10,7 @@ from adapters.mock import MockAdapter
 from adapters.t_invest import ENDPOINTS, TInvest, Transport
 from apps.backend.broker import Broker, register_broker
 from apps.backend.mandates import register_mandates
+from apps.backend.market_routes import register_market
 from apps.backend.routes import register_routes
 from apps.backend.storage import Database, SQLiteStore, StorageError
 from packages.mandate_engine import Engine
@@ -32,6 +33,12 @@ async def lifespan(app):
             except StorageError:
                 return
 
+    def markets():
+        while not done.wait(0.2):
+            broker.market.tick()
+
+    market_thread = Thread(target=markets, daemon=True)
+    market_thread.start()
     thread = Thread(target=worker, daemon=True)
     thread.start()
     try:
@@ -42,6 +49,7 @@ async def lifespan(app):
             broker.close("RESTART")
         finally:
             thread.join()
+            market_thread.join()
             if hasattr(broker.database, "conn"):
                 broker.database.conn.close()
 
@@ -74,6 +82,7 @@ def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> 
     app.state.broker = Broker(
         app.state.engine, lambda sandbox, token: TInvest(sandbox, token, transport), ENDPOINTS, db
     )
+    register_market(app, app.state.broker)
     register_broker(app, app.state.broker)
     register_mandates(app, app.state.broker)
     return app

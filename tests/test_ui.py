@@ -572,3 +572,16 @@ def test_theme_offline_and_validation(page):
         expect(page.locator("[name=message]")).to_be_disabled()
         page.locator(".theme-toggle").click()
     assert set(page.evaluate("window.commands")) <= {"refresh"}
+
+
+def test_market_view(page):
+    click(page, "Рыночные данные")
+    page.locator("[name=mdDepth]").fill("3")
+    click(page, "Подписаться")
+    expect(page.locator(".md-summary")).to_contain_text("READY")
+    expect(page.locator(".md-table").last.locator("tbody tr")).to_have_count(3)
+    expect(page.locator(".md-log")).to_contain_text("PRICE_UPDATED")
+    page.locator(".theme-toggle").click()
+    expect(page.locator(".md-summary")).to_contain_text("3 / 3")
+    click(page, "Отписаться")
+    expect(page.locator(".md-summary")).to_have_count(0)

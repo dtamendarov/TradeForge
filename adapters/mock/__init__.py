@@ -9,11 +9,14 @@ from uuid import uuid4
 from packages.domain import AdapterUnavailable, InstrumentId, InstrumentNotFound, SDKError
 from packages.domain.trading import (
     FINAL,
+    MARKET,
+    SECONDS,
     Balance,
     Candle,
     Capabilities,
     Event,
     Kind,
+    MarketPacket,
     Position,
     Quote,
     Status,
@@ -22,6 +25,8 @@ from packages.domain.trading import (
     TradingInstrument,
 )
 from packages.trading_sdk import BrokerAdapter
+
+from .market import SyntheticFeed
 
 DEMO = "demo-equity-01"
 SECOND = "demo-equity-02"
@@ -103,6 +108,7 @@ class MockAdapter(BrokerAdapter):
         self._client_ids = {}
         self._trades = {}
         self._streams = {}
+        self.feed = SyntheticFeed()
         self._delay_cancel = False
         self._lose_reply = False
         self._lookup = True
@@ -120,11 +126,14 @@ class MockAdapter(BrokerAdapter):
             operations=DATA
             | {"subscribe", "unsubscribe"}
             | (set() if self._read_only else TRADING),
-            intervals=frozenset({"1H"}),
+            intervals=frozenset({"1H", *SECONDS}),
+            history_intervals=frozenset(SECONDS),
+            stream_intervals=frozenset(SECONDS),
+            close_confirmation="history",
+            source="synthetic",
+            max_streams=128,
             order_types=frozenset() if self._read_only else frozenset({"LIMIT"}),
-            subscriptions=frozenset(Kind)
-            if not self._read_only
-            else frozenset({Kind.PRICE_UPDATED, Kind.CANDLE_CLOSED}),
+            subscriptions=frozenset(Kind) if not self._read_only else MARKET,
             client_lookup=not self._read_only and self._lookup,
         )
 
@@ -134,9 +143,22 @@ class MockAdapter(BrokerAdapter):
         return self._instruments[instrument_id]
 
     def get_last_price(self, instrument_id):
+        self.get_instrument(instrument_id)
+        if self.feed.at:
+            return self.feed.quote(instrument_id)
         return self._quotes.get(instrument_id)
 
+    def pump_market(self, instant):
+        with self._lock:
+            streams = list(self._streams.items())
+        if streams:
+            self.feed.pump(instant, streams, self.get_instrument)
+
     def get_candles(self, instrument_id, interval, start, end):
+        if interval in SECONDS:
+            if not self.feed.at:
+                self.feed.at = datetime.now(UTC)
+            return self.feed.history(self.get_instrument(instrument_id), interval, start, end)
         with self._lock:
             return [
                 c
@@ -333,9 +355,13 @@ class MockAdapter(BrokerAdapter):
         return trade
 
     def subscribe(self, stream, receive):
+        if stream.kind in MARKET:
+            self.get_instrument(stream.instrument_id)
         with self._lock:
             self.calls["subscribe"] += 1
             self._streams[stream] = receive
+        if stream.kind in MARKET:
+            receive(MarketPacket(signal="ack", received_at=self.feed.at or self._now))
 
     def unsubscribe(self, stream):
         with self._lock:

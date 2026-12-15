@@ -17,6 +17,7 @@ from packages.domain.trading import (
     Order,
     OrderPreview,
     Status,
+    Stream,
     TradingInstrument,
     utc,
 )
@@ -71,6 +72,38 @@ class TradingSDK:
     def get_instrument(self, instrument_id: InstrumentId) -> Instrument:
         require("get_instrument" in self.get_capabilities().operations)
         return self._call("get_instrument", instrument_id)
+
+    def get_last_price(self, instrument_id):
+        require("get_last_price" in self.get_capabilities().operations)
+        quote = self._call("get_last_price", instrument_id)
+        require(quote is not None, "MARKET_DATA_UNAVAILABLE")
+        return quote
+
+    def get_candles(self, instrument_id, interval, start, end):
+        caps = self.get_capabilities()
+        require(interval in caps.history_intervals)
+        require(utc(start) < utc(end), "INVALID_TIME_RANGE")
+        return self._call("get_candles", instrument_id, interval, start, end)
+
+    def subscribe_market(self, instrument_id, interval, receive):
+        caps = self.get_capabilities()
+        kind = Kind.CANDLE_UPDATED if interval else Kind.PRICE_UPDATED
+        require(
+            kind in caps.subscriptions and (interval is None or interval in caps.stream_intervals)
+        )
+        stream = Stream(
+            kind=kind, broker_id=self._adapter.name, instrument_id=instrument_id, interval=interval
+        )
+        with self.lock:
+            return self._hub.register(stream, None, receive).subscription_id
+
+    def unsubscribe_market(self, token):
+        with self.lock:
+            self._hub.remove(None, token)
+
+    def pump_market(self, instant):
+        if hasattr(self._adapter, "pump_market"):
+            self._call("pump_market", instant)
 
     def for_mandate(self, mandate_id) -> "Session":
         with self.lock:

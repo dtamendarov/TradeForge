@@ -109,6 +109,121 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     for (const el of root.querySelectorAll(".write"))
       el.disabled = !s.online || !!pending?.writing || el.hasAttribute("data-busy");
   }
+  const viewer = crypto.randomUUID();
+  let market = null;
+  function marketData() {
+    const { snapshot: v, status: st, events, error, missed } = market;
+    if (!st) return error ? esc(error) : "";
+    const stamp = (t) => (t ? esc(t.slice(0, 19).replace("T", " ")) : "Нет данных");
+    const table = (rows) =>
+      rows.length
+        ? `<div class="md-table"><table><thead><tr><th>Начало</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Шт.</th></tr></thead><tbody>${rows.map((b) => `<tr><td>${stamp(b.start)}</td>${[b.open, b.high, b.low, b.close, b.volume_units].map((x) => `<td>${esc(String(x))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+        : "Нет данных";
+    const warnings = [
+      error,
+      st.reason === "MARKET_REQUEST_REJECTED"
+        ? "Брокер отклонил параметры запроса рыночных данных."
+        : st.reason,
+      st.state === "PARTIAL" && "Неполные данные",
+      st.pending.length && "Ожидают подтверждения " + st.pending.map(stamp).join(", "),
+      st.gap &&
+        `Разрыв ${stamp(st.gap.start)} — ${stamp(st.gap.end)} · ${esc(st.gap.result)}. Пропущенные тики не восстановлены.`,
+      missed && "Пропуск в журнале событий",
+      st.corrections && "Корректировок истории " + st.corrections,
+    ].filter(Boolean);
+    return `<div class="md-summary"><div>Последняя цена<b>${v?.price ? esc(v.price.price + " " + v.price.currency) : "Нет данных"}</b>${stamp(v?.price?.occurred_at)}</div>
+    <div>Поток<b>${esc(st.state)}</b>${stamp(st.last_message)}</div>
+    <div>Глубина<b>${st.loaded} / ${st.requested}</b>завершённых</div></div>
+    ${warnings.map((w) => `<p role="status">${esc(w)}</p>`).join("")}
+    <h3>Текущая свеча</h3>${table(v?.current ? [v.current] : [])}
+    <h3>Последние события</h3><div class="md-log">${events.map((e) => `<div>${stamp(e.received_at)} · #${e.sequence} · ${esc(e.kind)} · ${esc(e.data.price ?? e.data.close)}</div>`).join("") || "Пока нет событий"}</div>
+    <h3>Завершённые свечи</h3>${table(v?.history || [])}`;
+  }
+  function marketPanel() {
+    const m = market;
+    return `<section class="scroll market" id="mdPanel"><div class="row"><h2>Рыночные данные</h2><i></i>${btn("md-close", "Закрыть", "box")}</div>
+    <small>${s.broker?.connected ? environment(s.broker) : "Mock"} · UTC · ₽ за акцию · объём в штуках</small>
+    ${
+      m.id
+        ? `<div class="row"><strong>${esc(m.label)} · ${esc(m.interval)}</strong><i></i>${btn("md-stop", "Отписаться", "box write")}</div>`
+        : `${s.broker?.connected ? `<div class="row"><input name="mdQuery" placeholder="Тикер или название" value="${esc(m.query)}">${btn("md-find", "Найти", "box write")}</div>` : ""}
+    <div class="md-form"><label>Акция${choice("mdShare", "Акция", m.items, m.share)}</label>
+    <label>Интервал${choice(
+      "mdInterval",
+      "Интервал",
+      ["1m", "5m", "15m", "1h"].map((x) => [x, x]),
+      m.interval,
+    )}</label>
+    <label>Глубина<input name="mdDepth" type="number" min="0" step="1" value="${esc(String(m.depth))}"></label>
+    ${btn("md-start", "Подписаться", "primary write")}</div>`
+    }
+    <div id="mdData">${marketData()}</div></section>`;
+  }
+  async function marketAction(action) {
+    if (action === "md-open") {
+      if (market) return;
+      const items = s.broker?.connected
+        ? []
+        : s.settings.instruments.map((id, i) => [id, i ? "DEMO2" : "DEMO"]);
+      market = { items, share: items[0]?.[0], query: "", interval: "1m", depth: 200, events: [] };
+      const current = market;
+      render();
+      const options = await request("market-options");
+      if (current === market && options?.ok && market.depth === 200) {
+        market.depth = options.data.limits.default;
+        render();
+      }
+      return;
+    }
+    const m = market;
+    if (action === "md-close") {
+      market = null;
+      return render();
+    }
+    if (action === "md-find") {
+      const r = await brokerCall("search", { query: m.query.trim() });
+      if (m !== market || fail(r)) return;
+      m.items = r.data.map((i) => [i.instrument_id, [i.ticker, i.name, i.venue].join(" · ")]);
+      m.share = m.items[0]?.[0];
+      if (!m.share) notice("Акции не найдены");
+    }
+    if (action === "md-start") {
+      if (!m.share || !Number.isInteger(m.depth) || m.depth < 0)
+        return notice("Выберите акцию и укажите целую глубину от 0");
+      const r = await request("market-subscribe", {
+        owner: viewer,
+        request_id: crypto.randomUUID(),
+        instrument_id: m.share,
+        interval: m.interval,
+        depth: m.depth,
+      });
+      if (m !== market) return;
+      if (!r?.ok)
+        return notice(
+          r?.data?.available != null
+            ? "Доступная глубина " + r.data.available
+            : r?.data?.code || "Не удалось подписаться",
+        );
+      m.label = m.items.find((x) => x[0] === m.share)[1];
+      m.status = r.data;
+      m.id = r.data.id;
+      request();
+    }
+    if (action === "md-stop") {
+      const r = await request("market-unsubscribe", { id: m.id });
+      if (fail(r)) return;
+      Object.assign(m, {
+        id: null,
+        status: null,
+        snapshot: null,
+        cursor: 0,
+        events: [],
+        error: null,
+        missed: false,
+      });
+    }
+    render();
+  }
   function request(action = "refresh", body = {}, m = context(s).m, v = context(s).v) {
     if (pending) {
       if (action === "refresh") return Promise.resolve();
@@ -125,7 +240,16 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const done = new Promise((r) => (resolve = r));
     pending = { id, done, resolve, action, writing: action !== "refresh" };
     lock();
-    trigger("request", { action, id, body, sid: s.broker?.session_id, mid: m?.id, vid: v?.id });
+    trigger("request", {
+      market: market?.id,
+      cursor: market?.cursor,
+      action,
+      id,
+      body,
+      sid: s.broker?.session_id,
+      mid: m?.id,
+      vid: v?.id,
+    });
     return done;
   }
   function accept(d, next) {
@@ -157,6 +281,38 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         s.broker?.selected_account !== d.broker.selected_account;
       const switched = s.broker?.session_id !== d.broker?.session_id || accountChanged;
       redraw ||= JSON.stringify(s.broker) !== JSON.stringify(d.broker);
+      if (s.broker?.session_id !== d.broker?.session_id) market = null;
+      if (market?.id && d.market?.status.id === market.id) {
+        market.snapshot = d.market;
+        market.status = d.market.status;
+        market.error = null;
+        if (d.diagnostics?.events) {
+          market.events = [...d.diagnostics.events.reverse(), ...market.events].slice(0, 20);
+          market.missed ||= d.diagnostics.missed;
+          market.cursor = d.diagnostics.cursor;
+        }
+        if ($("#mdData")) {
+          const offsets = all(".md-table,.md-log").map((x) => [x.scrollTop, x.scrollLeft]);
+          $("#mdData").innerHTML = marketData();
+          all(".md-table,.md-log").forEach((x, i) => {
+            if (offsets[i]) {
+              x.scrollTop = offsets[i][0];
+              x.scrollLeft = offsets[i][1];
+            }
+          });
+        }
+      } else if (market && d.market_error) {
+        market.error = d.market_error;
+        market.status = d.market_status || market.status;
+        if (d.market_error === "UNKNOWN_SUBSCRIPTION") {
+          market.id = null;
+          market.snapshot = null;
+          market.status = null;
+          market.events = [];
+          market.cursor = 0;
+        }
+        redraw = true;
+      }
       s.brokerChanged = switched;
       s.broker = d.broker;
       brokerNames = s.broker?.accounts || {};
@@ -242,16 +398,18 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       ? agentPage(s, chat)
       : `<aside class="nav">${tree(s)}</aside>
   <main>
-   <div class="row tabbar"><div class="tabs" id="tabs">${tabs(s)}</div><i></i>${btn("side", icon("panel") + "Открыть чат", "box show-chat")}</div>
+   <div class="row tabbar"><div class="tabs" id="tabs">${btn("md-open", "Рыночные данные", market ? "tab on" : "tab")}${tabs(s)}</div><i></i>${btn("side", icon("panel") + "Открыть чат", "box show-chat")}</div>
    ${
-     m
-       ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
+     market
+       ? marketPanel()
+       : m
+         ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
    ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
    ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason])}</small>` : ""}
    <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
    ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
    <section class="bottom">${journal(s, c)}</section>`
-       : `<section class="empty"><div class="emptyLogo">${logo}</div>
+         : `<section class="empty"><div class="emptyLogo">${logo}</div>
    <h1>${empty ? "Поручений пока нет" : "Откройте поручение"}</h1>
    <p>${s.broker?.connected ? "Создайте лимитную покупку через «+»." : empty ? "Начните с учебного шаблона «Наращивание позиции»." : "Выберите поручение в дереве или создайте новое."}</p>
    ${btn("create", icon("plus") + "Создать поручение", "primary write")}</section>`
@@ -278,6 +436,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       : fieldName
         ? all("[name]").find((el) => el.name === fieldName)
         : null;
+    if (focused?.dataset.act === "theme" && !modal.open)
+      $('[data-act="theme"]')?.focus({ preventScroll: true });
     if (target && !modal.open) {
       target.focus({ preventScroll: true });
       if (start != null) target.setSelectionRange(start, end);
@@ -825,24 +985,70 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         ${btn("connect", "", "primary write")}`,
         async () => {
           const field = ask("[name=token]");
-          const token = field.value.trim();
-          field.value = "";
-          if (!token) {
+          if (!field.value.trim()) {
             ask(".error").textContent = "Введите токен";
             return;
           }
-          const sandbox = ask("[name=sandbox]").checked;
-          const r = await brokerCall("connect", { sandbox, token });
-          if (fail(r)) return;
-          if (s.broker.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
-            return notice("Подключение изменилось. Проверьте среду.", true);
-          brokerPanel();
+          const button = ask("[data-act=connect]");
+          const status = ask(".error");
+          const sandbox = toggle.checked;
+          const active = () => modal.open && field.isConnected;
+          const retry = "Нет ответа от Студии. Обновите страницу и проверьте состояние подключения.";
+          status.textContent = "";
+          button.dataset.busy = "true";
+          button.disabled = toggle.disabled = field.disabled = true;
+          const label = button.textContent;
+          let timer;
+          try {
+            // Never queue credentials behind a stalled Streamlit refresh.
+            if (pending) {
+              button.textContent = "Проверяем связь…";
+              await Promise.race([
+                pending.done,
+                new Promise((resolve) => {
+                  timer = setTimeout(resolve, 6000);
+                }),
+              ]);
+              clearTimeout(timer);
+              if (!active()) return;
+              if (pending || !s.online || s.broker?.connected) {
+                status.textContent = retry;
+                return;
+              }
+            }
+            button.textContent = "Подключаемся…";
+            timer = setTimeout(() => {
+              if (active()) status.textContent = retry;
+            }, 10000);
+            const result = brokerCall("connect", { sandbox, token: field.value.trim() });
+            field.value = "";
+            const r = await result;
+            if (!r) {
+              if (active()) status.textContent = retry;
+              return;
+            }
+            if (fail(r)) return;
+            if (s.broker?.session_id !== r.data.session_id || sandbox !== r.data.sandbox)
+              return notice("Подключение изменилось. Проверьте среду.", true);
+            brokerPanel();
+          } catch {
+            if (active()) status.textContent = retry;
+          } finally {
+            clearTimeout(timer);
+            delete button.dataset.busy;
+            button.textContent = label;
+            toggle.disabled = field.disabled = false;
+            lock();
+          }
         },
       );
       const toggle = ask("[name=sandbox]");
       toggle.onchange = () => {
-        ask("[name=token]").value = "";
-        ask(".error").textContent = "";
+        const field = ask("[name=token]");
+        ask(".error").textContent = field.value
+          ? "Среда изменена. Введите токен для выбранной среды заново."
+          : "";
+        field.value = "";
         const sandbox = toggle.checked;
         ask("#destination").innerHTML =
           `<strong>${sandbox ? "Песочница · Виртуальные средства" : "Реальный счёт · Операции с реальными средствами"}</strong><code>${esc(b?.endpoints?.[sandbox ? "sandbox" : "production"])}</code>`;
@@ -1145,6 +1351,13 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   };
   ui.oninput = (e) => {
     const el = e.target;
+    if (market && el.name?.startsWith("md")) {
+      const key = { mdDepth: "depth", mdQuery: "query", mdShare: "share", mdInterval: "interval" }[
+        el.name
+      ];
+      if (key) market[key] = key === "depth" ? el.valueAsNumber : el.value;
+      return;
+    }
     if (el.name === "message") {
       const chat = s.dialogs.current();
       chat.input = el.value;
@@ -1196,6 +1409,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const target = s.cards.find((x) => x.id === id);
     const chat = s.dialogs.current();
     const msg = chat.messages.find((x) => x.id === el.closest("article")?.dataset.id);
+    if (action?.startsWith("md-")) return marketAction(action);
+    if (["open", "tab", "version", "create", "layout", "expand-agent"].includes(action)) market = null;
     switch (action) {
       case "theme":
         return setTheme(theme === "cobalt" ? "porcelain" : "cobalt");
@@ -1429,10 +1644,11 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       true,
     );
   }
+  let pulses = 0;
   const timer = setInterval(() => {
     if (!ui.isConnected) {
       clearInterval(timer);
       observer.disconnect();
-    } else if (!pending) request();
-  }, 3000);
+    } else if (!pending && (market?.id || ++pulses % 3 === 0)) request();
+  }, 1000);
 }

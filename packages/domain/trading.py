@@ -5,7 +5,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, PositiveInt
+from pydantic import AfterValidator, BaseModel, ConfigDict, PositiveInt, model_validator
 
 from packages.domain import Instrument
 
@@ -35,13 +35,18 @@ FINAL = {Status.FILLED, Status.CANCELLED, Status.REJECTED}
 
 class Kind(StrEnum):
     PRICE_UPDATED = "PRICE_UPDATED"
+    CANDLE_OPENED = "CANDLE_OPENED"
+    CANDLE_UPDATED = "CANDLE_UPDATED"
     CANDLE_CLOSED = "CANDLE_CLOSED"
     ORDER_UPDATED = "ORDER_UPDATED"
     TRADE_EXECUTED = "TRADE_EXECUTED"
     POSITION_UPDATED = "POSITION_UPDATED"
 
 
-MARKET = {Kind.PRICE_UPDATED, Kind.CANDLE_CLOSED}
+MARKET = frozenset(
+    {Kind.PRICE_UPDATED, Kind.CANDLE_OPENED, Kind.CANDLE_UPDATED, Kind.CANDLE_CLOSED}
+)
+SECONDS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
 
 
 class Snapshot(BaseModel):
@@ -69,6 +74,14 @@ class Capabilities(Snapshot):
     order_types: frozenset[str] = frozenset()
     subscriptions: frozenset[Kind] = frozenset()
     client_lookup: bool = False
+    history_intervals: frozenset[str] = frozenset()
+    stream_intervals: frozenset[str] = frozenset()
+    close_confirmation: str | None = None
+    source: str = ""
+    max_streams: int = 0
+    heartbeat_seconds: int = 0
+    page_size: int = 1000
+    page_budget: int = 16
 
 
 class Quote(Snapshot):
@@ -90,6 +103,42 @@ class Candle(Snapshot):
     close: Decimal
     volume_units: int
     closed: bool
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if (
+            self.volume_units < 0
+            or self.end <= self.start
+            or not (self.low <= self.open <= self.high and self.low <= self.close <= self.high)
+        ):
+            raise ValueError("Некорректная свеча")
+        return self
+
+    @property
+    def is_closed(self):
+        return self.closed
+
+
+class MarketPacket(Snapshot):
+    signal: Literal["ack", "ping", "data", "error", "lost"] = "data"
+    data: Quote | Candle | None = None
+    occurred_at: Instant | None = None
+    received_at: Instant
+    source_id: str | None = None
+    reason: str | None = None
+    retry_after: int = 0
+
+
+class MarketEvent(Snapshot):
+    id: str
+    kind: Kind
+    instrument_id: str
+    interval: str | None
+    occurred_at: Instant
+    received_at: Instant
+    sequence: int
+    revision: int
+    data: Quote | Candle
 
 
 class Balance(Snapshot):

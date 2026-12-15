@@ -11,6 +11,15 @@ services:
       TRADEFORGE_KEY: /keys/installation.key
       BROKER_ADAPTER: ${BROKER_ADAPTER-mock}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TF_MD_DEFAULT: ${TF_MD_DEFAULT:-200}
+      TF_MD_DEPTH: ${TF_MD_DEPTH:-5000}
+      TF_MD_TOTAL: ${TF_MD_TOTAL:-50000}
+      TF_MD_PENDING: ${TF_MD_PENDING:-8}
+      TF_MD_QUEUE: ${TF_MD_QUEUE:-1000}
+      TF_MD_DIAGNOSTICS: ${TF_MD_DIAGNOSTICS:-100}
+      TF_MD_SERIES: ${TF_MD_SERIES:-64}
+      TF_MD_CONSUMERS: ${TF_MD_CONSUMERS:-128}
+      TF_MD_TTL: ${TF_MD_TTL:-60}
       BUILD_ID: ${BUILD_ID:-local}
     volumes:
       - records:/data

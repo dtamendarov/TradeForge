@@ -5,6 +5,7 @@ from uuid import UUID
 
 import httpx
 
+MARKET = "/api/v1/market/subscriptions"
 BASE = "/api/v1/mandates"
 
 
@@ -13,6 +14,12 @@ def request(client, command):
     body = command.get("body", {})
     if command.get("sid"):
         client.headers["X-TradeForge-Session"] = command["sid"]
+    if action == "market-subscribe":
+        return client.post(MARKET, json=body)
+    if action == "market-unsubscribe":
+        return client.delete(f"{MARKET}/{UUID(body['id'])}")
+    if action == "market-options":
+        return client.get("/api/v1/market/capabilities")
     if action in {
         "broker-connect",
         "broker-disconnect",
@@ -81,6 +88,22 @@ def exchange(client, command, seen):
             client.headers["X-TradeForge-Session"] = broker["session_id"]
         else:
             client.headers.pop("X-TradeForge-Session", None)
+        if (
+            command.get("market")
+            and command.get("sid") == broker.get("session_id")
+            and action == "refresh"
+        ):
+            path = f"{MARKET}/{UUID(command['market'])}"
+            snapshot = client.get(path)
+            if snapshot.is_success:
+                result["market"] = snapshot.json()
+                result["diagnostics"] = client.get(
+                    path + "/events", params={"after": command.get("cursor", 0)}
+                ).json()
+            else:
+                result["market_error"] = snapshot.json().get("code")
+                if snapshot.status_code == 503:
+                    result["market_status"] = client.get(path + "/status").json()
         health = client.get("/health").raise_for_status().json()
         version = client.get("/version").raise_for_status().json()
         cards = client.get(BASE).raise_for_status().json()

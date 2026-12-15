@@ -11,6 +11,7 @@ from packages.domain.trading import (
     Capabilities,
     Context,
     Event,
+    MarketPacket,
     Order,
     OrderPreview,
     Position,
@@ -46,7 +47,9 @@ class OrderAdapter(DataAdapter, Protocol):
 
 
 class EventAdapter(BrokerAdapter, Protocol):
-    def subscribe(self, stream: Stream, receive: Callable[[Event], None]) -> None: ...
+    def subscribe(
+        self, stream: Stream, receive: Callable[[Event | MarketPacket], None]
+    ) -> None: ...
     def unsubscribe(self, stream: Stream) -> None: ...
 
 

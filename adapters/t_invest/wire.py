@@ -11,6 +11,20 @@ PACKAGE = "tinkoff.public.invest.api.contract.v1"
 # Only fields used by this adapter. Enums use their protobuf int32 wire values.
 FIELDS = {
     "Empty": "",
+    "HistoryQuery": "2 from Time 3 to Time 4 interval int32 5 instrument_id string 7 candle_source_type int32 10 limit int32",
+    "History": "1 candles *Bar",
+    "Bar": "1 open Quote 2 high Quote 3 low Quote 4 close Quote 5 volume int64 6 time Time 7 is_complete bool 9 candle_source int32",
+    "FeedRequest": "1 subscribe_candles_request SubscribeBars 5 subscribe_last_price_request SubscribePrices",
+    "SubscribeBars": "1 subscription_action int32 2 instruments *BarKey 3 waiting_close bool 9 candle_source_type int32",
+    "SubscribePrices": "1 subscription_action int32 2 instruments *PriceKey",
+    "BarKey": "2 interval int32 3 instrument_id string",
+    "PriceKey": "2 instrument_id string",
+    "FeedResponse": "1 subscribe_candles_response BarAcks 5 candle LiveBar 9 ping Empty 10 subscribe_last_price_response PriceAcks 11 last_price Price",
+    "BarAcks": "2 candles_subscriptions *BarAck",
+    "PriceAcks": "2 last_price_subscriptions *PriceAck",
+    "PriceAck": "2 subscription_status int32 3 instrument_uid string 6 subscription_action int32",
+    "BarAck": "2 interval int32 3 subscription_status int32 4 instrument_uid string 5 waiting_close bool 8 subscription_action int32 9 candle_source_type int32",
+    "LiveBar": "2 interval int32 3 open Quote 4 high Quote 5 low Quote 6 close Quote 7 volume int64 8 time Time 9 last_trade_ts Time 10 instrument_uid string 19 candle_source_type int32",
     "Quote": "1 units int64 2 nano int32",
     "Money": "1 currency string 2 units int64 3 nano int32",
     "Time": "1 seconds int64 2 nanos int32",
@@ -81,6 +95,7 @@ METHODS = {
     "SandboxPayIn": ("Sandbox", "Deposit", "Empty"),
     "FindInstrument": ("Instruments", "Search", "Matches"),
     "GetInstrumentBy": ("Instruments", "Lookup", "Details"),
+    "GetCandles": ("MarketData", "HistoryQuery", "History"),
     "GetLastPrices": ("MarketData", "PriceIds", "Prices"),
     "GetTradingStatus": ("MarketData", "TradingId", "Trading"),
     "GetPositions": ("Operations", "AccountId", "Positions"),
@@ -125,6 +140,14 @@ class Transport:
 
     def close(self):
         self.channel.close()
+
+    def market_stream(self, requests, token):
+        rpc = self.channel.stream_stream(
+            f"/{PACKAGE}.MarketDataStreamService/MarketDataStream",
+            request_serializer=MESSAGES["FeedRequest"].SerializeToString,
+            response_deserializer=MESSAGES["FeedResponse"].FromString,
+        )
+        return rpc(requests, metadata=(("authorization", "Bearer " + token),))
 
     def __call__(self, path, request, response, token):
         rpc = self.channel.unary_unary(

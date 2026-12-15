@@ -1,11 +1,13 @@
 """T-Invest gRPC integration. Only normalized values leave this package."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
 from packages.domain import AdapterUnavailable, SDKError
 from packages.domain.trading import (
+    MARKET,
+    SECONDS,
     Balance,
     Capabilities,
     Position,
@@ -14,6 +16,9 @@ from packages.domain.trading import (
     TradingInstrument,
 )
 
+from .market import MarketFeed
+from .values import amount as amount
+from .values import decimal, instant
 from .wire import Transport, routes
 
 ENDPOINTS = {
@@ -27,21 +32,6 @@ STATES = {
     4: Status.NEW,
     5: Status.PARTIALLY_FILLED,
 }
-BILLION = 10**9
-
-
-def decimal(x):
-    return Decimal(x.units) + Decimal(x.nano) / BILLION
-
-
-def amount(x):
-    if not x.is_finite() or not 0 < x < 2**63 or x * BILLION != int(x * BILLION):
-        raise SDKError("INVALID_ORDER")
-    return {"units": int(x), "nano": int((x - int(x)) * BILLION)}
-
-
-def instant(x):
-    return datetime.fromtimestamp(x.seconds, UTC) + timedelta(microseconds=x.nanos // 1000)
 
 
 class Share(TradingInstrument):
@@ -61,6 +51,7 @@ class TInvest:
         self.name = "t-invest-sandbox" if sandbox else "t-invest-production"
         self._routes = routes(sandbox)
         self._channel = transport(self.address)
+        self.feed = MarketFeed(self)
         self._token = token
         self._orders = {}
         self.executions = {}
@@ -68,6 +59,7 @@ class TInvest:
         self.balances = {}
 
     def close(self):
+        self.feed.stop()
         self._token = None
         self._channel.close()
 
@@ -95,6 +87,9 @@ class TInvest:
                 {
                     "get_instrument",
                     "get_last_price",
+                    "subscribe",
+                    "unsubscribe",
+                    "get_candles",
                     "get_balance",
                     "get_position",
                     "preview_order",
@@ -106,6 +101,16 @@ class TInvest:
             ),
             order_types=frozenset({"LIMIT"}),
             client_lookup=True,
+            subscriptions=MARKET,
+            intervals=frozenset(SECONDS),
+            history_intervals=frozenset(SECONDS),
+            stream_intervals=frozenset(SECONDS),
+            close_confirmation="history",
+            source="exchange",
+            max_streams=100,
+            heartbeat_seconds=180,
+            page_size=1000,
+            page_budget=16,
         )
 
     def load_accounts(self):
@@ -149,6 +154,7 @@ class TInvest:
         status = self._rpc("GetTradingStatus", instrument_id=i.uid)
         if status.instrument_uid and status.instrument_uid != i.uid:
             raise AdapterUnavailable
+        self.feed.lots[i.uid] = i.lot
         return Share(
             instrument_id=i.uid,
             ticker=i.ticker,
@@ -163,6 +169,15 @@ class TInvest:
             and status.api_trade_available_flag
             and status.limit_order_available_flag,
         )
+
+    def get_candles(self, instrument_id, interval, start, end):
+        return self.feed.history(instrument_id, interval, start, end)
+
+    def subscribe(self, stream, receive):
+        self.feed.add(stream, receive)
+
+    def unsubscribe(self, stream):
+        self.feed.remove(stream)
 
     def get_last_price(self, instrument_id):
         rows = self._rpc("GetLastPrices", instrument_id=[instrument_id]).last_prices

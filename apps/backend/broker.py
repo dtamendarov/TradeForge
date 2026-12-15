@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr, StrictBool
 
+from apps.backend.market import MarketService
 from apps.backend.storage import SQLiteStore, StorageError, interrupt
 from packages.domain import SDKError
 from packages.domain.mandates import Model, Text
@@ -77,6 +78,7 @@ def session_id(request):
 class Broker:
     def __init__(self, mock, factory, endpoints, database):
         self.mock = mock
+        self.market = MarketService(mock.sdk)
         self.factory = factory
         self.endpoints = endpoints
         self.database = database
@@ -165,12 +167,16 @@ class Broker:
             except Exception:
                 a.close()
                 raise
+            self.market.close()
+            self.market = MarketService(self.live.sdk)
             self.sid = str(uuid4())
             self.error = None
             return self.status()
 
     def close(self, reason="DISCONNECT"):
         with self.lock:
+            self.market.close()
+            self.market = MarketService(self.mock.sdk)
             if not self.live:
                 return
             e = self.live

@@ -1,7 +1,7 @@
 from collections import deque
 from uuid import uuid4
 
-from packages.domain.trading import MARKET, Candle, Kind, Stream, Subscription, Trade
+from packages.domain.trading import MARKET, Candle, Kind, MarketPacket, Stream, Subscription, Trade
 
 
 class EventHub:
@@ -22,16 +22,31 @@ class EventHub:
             kind=kind,
             interval=interval,
         )
+        return self.register(stream, ctx, handler)
+
+    def register(self, stream, ctx, handler):
         for key, (owner, callback, _) in self.streams.get(stream, {}).items():
             if owner == ctx and callback == handler:
                 return self.listeners[key][1]
         token = str(uuid4())
         sub = Subscription(**stream.model_dump(), subscription_id=token, recipient_id=str(uuid4()))
-        if stream not in self.streams:
-            self.sdk._call("subscribe", stream, lambda event: self.receive(stream, event))
-            self.streams[stream] = {}
+        first = stream not in self.streams
+        group = self.streams.setdefault(stream, {})
         self.streams[stream][token] = (ctx, handler, set())
         self.listeners[token] = (stream, sub)
+        if first:
+
+            def receive(event):
+                with self.sdk.lock:
+                    if self.streams.get(stream) is group:
+                        self.receive(stream, event)
+
+            try:
+                self.sdk._call("subscribe", stream, receive)
+            except Exception:
+                self.listeners.pop(token, None)
+                self.streams.pop(stream, None)
+                raise
         return sub
 
     def remove(self, ctx, token):
@@ -42,14 +57,19 @@ class EventHub:
         if group[token][0] != ctx:
             return None
         if len(group) == 1:
-            self.sdk._call("unsubscribe", stream)
             del self.streams[stream]
+            self.sdk._call("unsubscribe", stream)
         del group[token]
         del self.listeners[token]
         return sub.model_copy(update={"active": False})
 
     def receive(self, stream, event):
         with self.sdk.lock:
+            if isinstance(event, MarketPacket):
+                for ctx, handler, _ in tuple(self.streams.get(stream, {}).values()):
+                    if ctx is None:
+                        handler(event)
+                return
             if any(getattr(event, k) != getattr(stream, k) for k in Stream.model_fields):
                 return
             self.queue.append((stream, event, tuple(self.streams.get(stream, {}))))
@@ -85,6 +105,16 @@ class EventHub:
             if not item:
                 continue
             ctx, handler, seen = item
+            if ctx is None:
+                handler(
+                    MarketPacket(
+                        data=payload,
+                        source_id=event.source_id,
+                        occurred_at=event.occurred_at,
+                        received_at=event.received_at,
+                    )
+                )
+                continue
             if not self.sdk._active(ctx) or keys & seen:
                 continue
             if event.kind in (Kind.ORDER_UPDATED, Kind.TRADE_EXECUTED):

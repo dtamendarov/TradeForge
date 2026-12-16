@@ -101,7 +101,9 @@ class Parameter(Model):
 
 
 class Definition(Model):
-    template_id: Literal["limit_buy"] | None = None
+    template_id: Literal["limit_buy", "single_order"] | None = None
+    side: Literal["BUY", "SELL"] = "BUY"
+    order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
     name: Text
     description: Text
     account_id: Text
@@ -168,6 +170,7 @@ class Change(BaseModel):
 
 
 class MandateVersion(MandateState):
+    order_chain: list[dict] = Field(default_factory=list)
     execution: dict | None = Field(
         default=None,
         description="Проверка и сверка собственной лимитной заявки",

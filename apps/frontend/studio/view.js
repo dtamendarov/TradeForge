@@ -71,8 +71,10 @@ function rub(value) {
   return BigInt(whole).toLocaleString("ru-RU") + (rest ? "," + rest : "") + " ₽";
 }
 function summaryBuy(p) {
-  return `<div class="brokerCard"><strong>Покупка · ${p.lots} лот. × ${p.lot_size} = ${p.units} акций</strong>
- ${facts({ "За акцию": rub(p.limit_price), "Без комиссии": rub(p.cost), Комиссия: rub(p.commission), Доступно: p.available == null ? "Проверьте счёт" : rub(p.available) }, {})}</div>`;
+  return `<div class="brokerCard"><strong>${p.side === "SELL" ? "Продажа" : "Покупка"} · ${p.order_type || "LIMIT"} · ${p.lots} лот. × ${p.lot_size} = ${p.units} акций</strong>
+ ${p.order_type === "MARKET" ? `<p>Цена исполнения заранее неизвестна</p><p>Ориентир на ${esc(p.quoted_at)} · ${esc(rub(p.estimated_price))}</p>` : ""}
+ ${p.side === "SELL" ? `<p>Доступно ${p.available_units ?? "—"} шт. Могут быть проданы акции, приобретённые вне TradeForge.</p>` : ""}
+ ${facts({ ...(p.order_type === "MARKET" ? {} : { "За акцию": rub(p.limit_price) }), "Без комиссии": rub(p.cost), Комиссия: rub(p.commission), Доступно: p.available == null ? "Проверьте счёт" : rub(p.available) }, {})}</div>`;
 }
 function balanceView(s, x) {
   if (!x) return '<p class="muted">Данные счёта ещё не получены</p>';
@@ -84,19 +86,37 @@ function observation(s, v) {
   const o = v.execution;
   if (!o?.status) return "";
   return `<div class="brokerCard"><strong>Заявка · ${orderStates[o.status]}${o.uncertain ? " · Результат уточняется" : ""}</strong>
- <span>Исполнено · ${o.filled_lots} из ${o.preview.lots} лот.　Осталось · ${o.remaining_lots}</span>
+ <span>Исполнено · ${o.filled_lots} из ${o.preview.lots} лот.　${o.status === "CANCELLED" ? "Отменено" : "Осталось"} · ${o.remaining_lots}</span>
  <small>Сверка · ${time(s, o.checked_at, true)}　Наблюдение · ${v.observing ? "активно" : "остановлено"}</small>
  ${v.status === "INTERRUPTED" && v.observing && !o.uncertain ? "<strong>Алгоритм остановлен. Заявка остаётся у брокера и может исполниться</strong>" : ""}
  ${v.interrupted_at ? `<small>${esc(reasons[v.interruption_reason])} · ${time(s, v.interrupted_at, true)}</small>` : ""}</div>`;
 }
 function ordersView(s, m) {
+  const chain = m.versions
+    .flatMap((v) =>
+      (v.order_chain || []).map(
+        (o) => `<div>
+  <strong>v${v.version} · ${esc(o.side)} ${esc(o.stop_type || o.order_type)} · ${esc(orderStates[o.status] || o.status)}</strong>
+  <div>${esc(o.stop_id || o.order_id)} · № ${esc(o.external_id || "—")}</div>
+  ${o.replaces ? `<div>Вместо ${esc(o.replaces)}</div>` : ""}
+  <div>Лотов · ${o.lots} · ${o.stop_id ? `Стоп ≤ ${esc(rub(o.stop_price))} · ${o.expires_at ? time(s, o.expires_at, true) : "До отмены"} · Дочерняя № ${esc(o.child_external_id || "—")}` : `Исполнено · ${o.filled_lots} · Осталось · ${o.lots - o.filled_lots}`}</div>
+  ${o.limit_price ? `<div>Лимит · ${esc(rub(o.limit_price))}</div>` : ""}
+  ${o.trades.map((t) => `<div>Сделка · ${time(s, t.executed_at, true)} · ${t.units} шт. × ${esc(rub(t.price))}</div>`).join("")}
+  <small>${time(s, o.updated_at, true)} · ${esc(o.reason || "")}</small></div>`,
+      ),
+    )
+    .join("");
+  if (chain) return `<div id="orders" class="scroll pad">${chain}</div>`;
+
   const rows = m.versions.filter((v) => v.execution?.status).reverse();
   return `<div id="orders" class="scroll pad">${
     rows
       .map((v) => {
         const o = v.execution;
         return `<div><strong>v${v.version} · ${esc(m.ticker)} · ${orderStates[o.status]}</strong>
- <div>Лотов · ${o.preview.lots}　Исполнено · ${o.filled_lots}　Осталось · ${o.remaining_lots ?? "—"}</div>
+ <div>Команда · ${esc(o.command_status || "—")} · ${esc(m.side)} ${esc(m.order_type)}</div>
+ <div>Средняя цена · ${esc(rub(o.average_price))} · Комиссия · ${esc(rub(o.commission))}</div>
+ <div>Лотов · ${o.preview.lots}　Исполнено · ${o.filled_lots}　${o.status === "CANCELLED" ? "Отменено" : "Осталось"} · ${o.remaining_lots ?? "—"}</div>
  ${(o.trades || []).map((t) => `<div>Сделка · ${time(s, t.at, true)} · ${esc(t.lots)} лот. × ${esc(rub(t.price))}</div>`).join("")}
  <small>Отправка · ${time(s, o.created_at)}　Сверка · ${time(s, o.checked_at, true)}</small>
  ${v.message ? '<div class="error">' + esc(v.message) + "</div>" : ""}</div>`;

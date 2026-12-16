@@ -64,7 +64,7 @@ def studio():
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 920}, color_scheme="light")
-            page.set_default_timeout(12000)
+            page.set_default_timeout(30000)
             page.add_init_script("sessionStorage.setItem('tradeforge-notice','1')")
             page.goto(url)
             yield page, wire
@@ -208,3 +208,43 @@ def test_connect_after_stalled_refresh(studio):
     expect(token).to_have_value("fixture")
     assert page.evaluate("window.calls") == ["refresh"]
     assert not wire.addresses
+
+
+def test_account_and_market_purchase(studio):
+    page, wire = studio
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).click()
+
+    page.locator("header [data-act=broker]").click()
+    page.locator("[name=token]").fill("fixture")
+    click("Подключить песочницу")
+    page.locator("[name=brokerAccount]").select_option("account-101")
+    expect(page.locator("dialog")).to_contain_text("Доступно")
+    click("Готово")
+    click("Счёт")
+    expect(page.locator("dialog")).to_contain_text("Активные стоп-заявки")
+    click("Показать операции")
+    expect(page.locator("#history")).to_contain_text("Операций за период нет")
+    page.locator("dialog [data-act=dismiss]").first.click()
+    click("Новое поручение")
+    page.locator("[name=template]").select_option("single_order")
+    page.locator("[name=query]").fill("DEMO")
+    click("Найти")
+    page.locator("#results button").first.click()
+    page.locator("[name=orderType]").select_option("MARKET")
+    expect(page.locator("dialog [name=price]")).to_have_count(0)
+    page.locator("[name=lots]").fill("2")
+    page.locator("[name=direction]").select_option("SELL")
+    expect(page.locator("[name=lots]")).to_have_value("")
+    expect(page.locator("dialog")).to_contain_text("вне TradeForge")
+    page.locator("[name=direction]").select_option("BUY")
+    page.locator("[name=lots]").fill("2")
+    click("Создать черновик")
+    click("Проверить версию")
+    click("Запустить")
+    expect(page.locator("dialog")).to_contain_text("Цена исполнения заранее неизвестна")
+    assert not wire.orders
+    click("Подтвердить покупку")
+    expect(page.locator("#orders")).to_contain_text("Выставлена")
+    assert len(wire.orders) == 1

@@ -38,29 +38,46 @@ FIELDS = {
     "Match": "3 ticker string 4 class_code string 6 name string 7 uid string 10 instrument_kind int32 11 api_trade_available_flag bool",
     "Lookup": "1 id_type int32 3 id string",
     "Details": "1 instrument Instrument",
-    "Instrument": "2 ticker string 3 class_code string 5 lot int32 6 currency string 14 name string 15 exchange string 21 buy_available_flag bool 23 min_price_increment Quote 24 api_trade_available_flag bool 25 uid string 40 instrument_kind int32",
+    "Instrument": "2 ticker string 3 class_code string 5 lot int32 6 currency string 14 name string 15 exchange string 21 buy_available_flag bool 22 sell_available_flag bool 23 min_price_increment Quote 24 api_trade_available_flag bool 25 uid string 40 instrument_kind int32",
     "PriceIds": "2 instrument_id *string",
     "Prices": "1 last_prices *Price",
     "Price": "2 price Quote 3 time Time 11 instrument_uid string",
     "TradingId": "2 instrument_id string",
-    "Trading": "3 limit_order_available_flag bool 5 api_trade_available_flag bool 6 instrument_uid string",
+    "Trading": "3 limit_order_available_flag bool 4 market_order_available_flag bool 5 api_trade_available_flag bool 6 instrument_uid string",
     "Positions": "1 money *Money 2 blocked *Money 3 securities *Security 4 limits_loading_in_progress bool 15 account_id string",
-    "Security": "2 blocked int64 3 balance int64 5 instrument_uid string",
-    "Portfolio": "7 positions *Holding 8 account_id string",
-    "Holding": "2 instrument_type string 3 quantity Quote 25 instrument_uid string 32 ticker string",
+    "Security": "2 blocked int64 3 balance int64 5 instrument_uid string 11 exchange_blocked bool",
+    "Portfolio": "7 positions *Holding 8 account_id string 11 total_amount_portfolio Money",
+    "Holding": "2 instrument_type string 3 quantity Quote 4 average_position_price Money 8 current_price Money 21 blocked bool 25 instrument_uid string 32 ticker string",
     "Estimate": "1 account_id string 2 instrument_id string 3 price Quote 12 direction int32 13 quantity int64",
     "Cost": "1 total_order_amount Money 3 lots_requested int64 5 initial_order_amount Money 7 executed_commission Money",
     "Place": "2 quantity int64 3 price Quote 4 direction int32 5 account_id string 6 order_type int32 7 order_id string 8 instrument_id string",
     "StateQuery": "1 account_id string 2 order_id string 4 order_id_type int32",
     "Cancel": "1 account_id string 2 order_id string 3 order_id_type int32",
     "Stage": "1 price Money 2 quantity int64 3 trade_id string 5 execution_time Time",
+    "MaxQuery": "1 account_id string 2 instrument_id string 3 price Quote",
+    "Limits": "1 currency string 2 buy_limits BuyLimits 4 sell_limits SellLimits",
+    "BuyLimits": "2 buy_max_lots int64 3 buy_max_market_lots int64",
+    "SellLimits": "1 sell_max_lots int64",
+    "HistoryFilter": "1 account_id string 2 instrument_id string 6 from Time 7 to Time 11 cursor string 12 limit int32 13 operation_types *int32",
+    "Operations": "1 has_next bool 2 next_cursor string 6 items *Operation",
+    "Operation": "6 broker_account_id string 16 id string 18 name string 21 date Time 22 type int32 31 instrument_uid string 41 payment Money",
+    "Replacement": "1 account_id string 6 order_id string 7 idempotency_key string 11 quantity int64 12 price Quote 13 price_type int32",
+    "StopCommand": "2 quantity int64 3 price Quote 4 stop_price Quote 5 direction int32 6 account_id string 7 expiration_type int32 8 stop_order_type int32 9 expire_date Time 10 instrument_id string 11 exchange_order_type int32 14 price_type int32 15 order_id string",
+    "StopResult": "1 stop_order_id string 2 order_request_id string",
+    "StopFilter": "1 account_id string 2 status int32 3 from Time 4 to Time",
+    "StopCancel": "1 account_id string 2 stop_order_id string",
+    "Stops": "1 stop_orders *Stop",
+    "Stop": "1 stop_order_id string 2 lots_requested int64 4 direction int32 6 order_type int32 7 create_date Time 8 activation_date_time Time 9 expiration_time Time 10 price Money 11 stop_price Money 12 instrument_uid string 15 status int32 17 exchange_order_id string 18 ticker string",
     "Orders": "1 orders *State",
 }
-BASE = "1 order_id string 2 execution_report_status int32 3 lots_requested int64 4 lots_executed int64 12 direction int32 20 order_request_id string"
+BASE = "1 order_id string 2 execution_report_status int32 3 lots_requested int64 4 lots_executed int64 6 executed_order_price Money 12 direction int32 20 order_request_id string"
 FIELDS["State"] = (
-    BASE + " 14 stages *Stage 18 order_date Time 19 instrument_uid string 21 ticker string"
+    BASE
+    + " 10 executed_commission Money 17 order_type int32 14 stages *Stage 18 order_date Time 19 instrument_uid string 21 ticker string"
 )
-FIELDS["Placed"] = BASE + " 17 instrument_uid string"
+FIELDS["Placed"] = (
+    BASE + " 9 executed_commission Money 14 order_type int32 17 instrument_uid string"
+)
 
 
 def messages():
@@ -101,6 +118,12 @@ METHODS = {
     "GetPositions": ("Operations", "AccountId", "Positions"),
     "GetPortfolio": ("Operations", "AccountId", "Portfolio"),
     "GetOrderPrice": ("Orders", "Estimate", "Cost"),
+    "GetMaxLots": ("Orders", "MaxQuery", "Limits"),
+    "GetOperationsByCursor": ("Operations", "HistoryFilter", "Operations"),
+    "ReplaceOrder": ("Orders", "Replacement", "Placed"),
+    "PostStopOrder": ("StopOrders", "StopCommand", "StopResult"),
+    "GetStopOrders": ("StopOrders", "StopFilter", "Stops"),
+    "CancelStopOrder": ("StopOrders", "StopCancel", "Empty"),
     "PostOrder": ("Orders", "Place", "Placed"),
     "GetOrderState": ("Orders", "StateQuery", "State"),
     "GetOrders": ("Orders", "AccountId", "Orders"),
@@ -114,12 +137,9 @@ def routes(sandbox):
         method = name
         if service == "Sandbox" and not sandbox:
             continue
-        if sandbox and service in ("Users", "Operations", "Orders"):
-            method = (
-                name.replace("Order", "SandboxOrder", 1)
-                if "Order" in name
-                else name.replace("Get", "GetSandbox", 1)
-            )
+        if sandbox and service in ("Users", "Operations", "Orders", "StopOrders"):
+            verb = next(v for v in ("Get", "Post", "Replace", "Cancel") if name.startswith(v))
+            method = verb + "Sandbox" + name[len(verb) :]
             service = "Sandbox"
         result[name] = (
             f"/{PACKAGE}.{service}Service/{method}",

@@ -96,6 +96,15 @@ class Broker:
                 "filled_lots": order.filled_lots,
             }
             for mid, (_, order) in self.live.pending.items()
+        ] + [
+            {
+                "ticker": self.live.db.mandates[UUID(x.context.mandate_id)].ticker,
+                "account_id": x.context.account_id,
+                "status": x.status.value,
+                "lots": x.lots,
+                "filled_lots": getattr(x, "filled_lots", 0),
+            }
+            for x in self.live.unsettled()
         ]
 
     @staticmethod
@@ -141,6 +150,7 @@ class Broker:
             with self.database.transaction():
                 store.load(account)
         e = LimitEngine(TradingSDK(a, EngineAuthority(store)), a, store)
+        e.sdk.restore()
         e.restore()
         return e
 
@@ -254,7 +264,7 @@ class Broker:
             raise SDKError("ACCOUNT_UNAVAILABLE")
         a.check_account(account)
         if account != engine.db.account:
-            if engine.pending:
+            if engine.pending or engine.unsettled():
                 raise SDKError("ACTIVE_ACCOUNT")
             self.live = engine = self.engine(a, engine.db.profile, account)
         for mid, (session, order) in tuple(engine.pending.items()):
@@ -376,6 +386,9 @@ def register_broker(app, broker):
             share = e.sdk.get_instrument(body.instrument_id)
             return {
                 "share": share,
+                "available_units": e.adapter.get_position(
+                    body.account_id, body.instrument_id
+                ).available_units,
                 "quote": e.adapter.get_last_price(body.instrument_id),
                 "available": str(e.adapter.get_balance(body.account_id, "RUB").available),
             }

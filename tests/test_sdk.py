@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from threading import Barrier, Event, RLock
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
@@ -12,6 +13,10 @@ from adapters.mock.testing import Scenario
 from packages.domain import SDKError
 from packages.domain.trading import Context, Kind, Status
 from packages.trading_sdk import Session, TradingSDK
+
+
+def command_uuid(label):
+    return str(uuid5(NAMESPACE_URL, "tradeforge-sdk-test/" + label))
 
 
 class Grants:
@@ -78,7 +83,7 @@ def test_sdk_01_capabilities():
         session = TradingSDK(broker, grants).for_mandate("a")
         assert session.get_instrument().ticker == "DEMO"
         with error("UNSUPPORTED_CAPABILITY"):
-            session.place_order("id", "BUY", 310, 1)
+            session.place_order(command_uuid("id"), "BUY", 310, 1)
         assert not getattr(broker, "calls", {})
 
 
@@ -131,7 +136,7 @@ def test_sdk_06_commission(fee, lots):
     b, _, _, s = setup(commission=fee)
     p = s.preview_order("BUY", 310, budget=9300)
     assert p.lots == lots and p.commission == fee
-    o = s.place_order("id", "BUY", 310, lots)
+    o = s.place_order(command_uuid("id"), "BUY", 310, lots)
     assert s.get_balance("RUB").reserved == 3100 * lots + fee
     assert b.fill(o.order_id, 1, 310).commission == fee
     assert b.fill(o.order_id, 1, 310).commission == 0
@@ -142,15 +147,15 @@ def test_sdk_07_invalid(env):
     b, _, _, s = env
     for lots in (0, -1, 1.5, True, "1"):
         with error("INVALID_ORDER"):
-            s.place_order("x", "BUY", 310, lots)
+            s.place_order(command_uuid("x"), "BUY", 310, lots)
     with error("INVALID_PRICE_STEP"):
-        s.place_order("x", "BUY", "310.005", 1)
+        s.place_order(command_uuid("x"), "BUY", "310.005", 1)
     with error("INVALID_ORDER"):
         s.preview_order("BUY", 310, 1, budget=10000)
     with error("INVALID_ORDER"):
         s.preview_order("BUY", 310, 1, currency="USD")
     with error("UNSUPPORTED_CAPABILITY"):
-        s.place_order("x", "BUY", 310, 1, order_type="MARKET")
+        s.place_order(command_uuid("x"), "BUY", 310, 1, order_type="MARKET")
     for start in (START, START + HOUR, START.replace(tzinfo=None)):
         with error("INVALID_TIME_RANGE"):
             s.get_candles("1H", start, START)
@@ -170,7 +175,7 @@ def test_sdk_08_control(env):
     assert price == 310 and s.get_last_price().price == 312
     lots = s.preview_order("BUY", price, budget=10000).lots
     check(20000, 0, 20000, 0, None)
-    order = s.place_order("one", "BUY", price, lots)
+    order = s.place_order(command_uuid("one"), "BUY", price, lots)
     oid = order.order_id
     check(20000, 9300, 10700, 0, "NEW")
     b.price(300)
@@ -185,12 +190,12 @@ def test_sdk_08_control(env):
     b.confirm(oid)
     b.repeat_trade(trade)
     s.cancel_order(oid)
-    assert s.place_order("one", "BUY", 310, 3).filled_lots == 2
+    assert s.place_order(command_uuid("one"), "BUY", 310, 3).filled_lots == 2
     check(13810, 0, 13810, 20, "CANCELLED")
     assert len(s.list_trades(order_id=oid)) == 2
     assert b.calls["place_order"] == b.calls["cancel_order"] == 1
     b.delay_cancel(False)
-    sell = s.place_order("two", "SELL", 310, 1)
+    sell = s.place_order(command_uuid("two"), "SELL", 310, 1)
     assert s.get_position().available_units == 10
     s.cancel_order(sell.order_id)
     assert s.get_position().available_units == 20
@@ -202,7 +207,7 @@ def concurrent(s, ids, lots):
     def send(client):
         barrier.wait(timeout=5)
         try:
-            return s.place_order(client, "BUY", 310, lots).order_id
+            return s.place_order(command_uuid(client), "BUY", 310, lots).order_id
         except SDKError as exc:
             return exc.code
 
@@ -213,30 +218,30 @@ def concurrent(s, ids, lots):
 def test_sdk_09_replay(env):
     b, _, _, s = env
     ids = concurrent(s, ["same"] * 8, 4)
-    assert set(ids) == {s.place_order("same", "BUY", "310.00", 4).order_id}
+    assert set(ids) == {s.place_order(command_uuid("same"), "BUY", "310.00", 4).order_id}
     assert b.calls["place_order"] == 1 and s.get_balance("RUB").reserved == 12400
 
 
 def test_sdk_10_conflict(env):
     b, g, sdk, s = env
-    o = s.place_order("x", "BUY", 310, 1)
+    o = s.place_order(command_uuid("x"), "BUY", 310, 1)
     with error("IDEMPOTENCY_CONFLICT"):
-        s.place_order("x", "BUY", 310, 2)
+        s.place_order(command_uuid("x"), "BUY", 310, 2)
     g.issue("b")
     other = sdk.for_mandate("b")
     with error("IDEMPOTENCY_CONFLICT"):
-        other.place_order("x", "BUY", 310, 1)
+        other.place_order(command_uuid("x"), "BUY", 310, 1)
     with error("ORDER_NOT_FOUND"):
         other.get_order(o.order_id)
-    assert s.get_order("x", by="client") == o and b.calls["place_order"] == 1
+    assert s.get_order(command_uuid("x"), by="client") == o and b.calls["place_order"] == 1
 
 
 def test_sdk_11_lost_reply(env):
     b, _, _, s = env
     b.lose_reply()
-    order = s.place_order("x", "BUY", 310, 1)
+    order = s.place_order(command_uuid("x"), "BUY", 310, 1)
     assert order.status == Status.NEW and b.calls["lookup_client"] == 1
-    assert s.place_order("x", "BUY", 310, 1) == order and b.calls["place_order"] == 1
+    assert s.place_order(command_uuid("x"), "BUY", 310, 1) == order and b.calls["place_order"] == 1
 
 
 def test_sdk_12_unknown(env):
@@ -244,12 +249,12 @@ def test_sdk_12_unknown(env):
     b.lose_reply(lookup=False)
     for _ in range(2):
         with error("ORDER_STATE_UNKNOWN"):
-            s.place_order("x", "BUY", 310, 1)
+            s.place_order(command_uuid("x"), "BUY", 310, 1)
     assert sdk.audit[-1].error == "ORDER_STATE_UNKNOWN"
     assert s.list_orders()[0].status == Status.UNKNOWN
     assert b.calls["place_order"] == 1 and s.get_balance("RUB").reserved == 3100
     b.restore_lookup()
-    assert s.place_order("x", "BUY", 310, 1).status == Status.NEW
+    assert s.place_order(command_uuid("x"), "BUY", 310, 1).status == Status.NEW
     assert b.calls["place_order"] == 1
 
 
@@ -257,7 +262,7 @@ def test_sdk_13_duplicate_trade(env):
     b, _, _, s = env
     events = []
     s.subscribe("TRADE_EXECUTED", events.append)
-    o = s.place_order("x", "BUY", 310, 2)
+    o = s.place_order(command_uuid("x"), "BUY", 310, 2)
     t = b.fill(o.order_id, 1, 310, "t")
     b.repeat_trade(t)
     b.fill(o.order_id, 1, 310, "t")
@@ -274,21 +279,21 @@ def test_sdk_14_competing(env):
 
 def test_sdk_15_sell(env):
     b, _, _, s = env
-    b.fill(s.place_order("buy", "BUY", 310, 2).order_id, 2, 310)
-    sell = s.place_order("sell", "SELL", 310, 1)
+    b.fill(s.place_order(command_uuid("buy"), "BUY", 310, 2).order_id, 2, 310)
+    sell = s.place_order(command_uuid("sell"), "SELL", 310, 1)
     assert s.get_position().reserved_units == 10
     with error("INSUFFICIENT_POSITION"):
-        s.place_order("more", "SELL", 310, 2)
+        s.place_order(command_uuid("more"), "SELL", 310, 2)
     s.cancel_order(sell.order_id)
     assert s.get_position().available_units == 20
-    b.fill(s.place_order("sale", "SELL", 310, 1).order_id, 1, 311)
+    b.fill(s.place_order(command_uuid("sale"), "SELL", 310, 1).order_id, 1, 311)
     assert s.get_position().total_units == 10 and s.get_balance("RUB").total == 16910
 
 
 def test_sdk_16_fill_during_cancel(env):
     b, _, _, s = env
     b.delay_cancel()
-    oid = s.place_order("buy", "BUY", 310, 2).order_id
+    oid = s.place_order(command_uuid("buy"), "BUY", 310, 2).order_id
     s.cancel_order(oid)
     b.fill(oid, 2, 310)
     b.confirm(oid)
@@ -330,7 +335,7 @@ def test_sdk_18_isolation(env):
     s.subscribe("POSITION_UPDATED", positions.append)
     s.subscribe("ORDER_UPDATED", orders.append)
     for client in (other, same, s):
-        order = client.place_order(client.context.mandate_id, "BUY", 310, 1)
+        order = client.place_order(command_uuid(client.context.mandate_id), "BUY", 310, 1)
         b.fill(order.order_id, 1, 310)
     assert [x.data.total_units for x in positions] == [10, 20]
     assert len(orders) == 2 and all(e.mandate_id == "a" for e in orders)
@@ -343,13 +348,13 @@ def test_sdk_19_revocation(env):
     b, g, sdk, s = env
     stale = []
     s.subscribe("TRADE_EXECUTED", stale.append)
-    order = s.place_order("old", "BUY", 310, 2)
+    order = s.place_order(command_uuid("old"), "BUY", 310, 2)
     queued = Event()
 
     def worker():
         queued.set()
         with error("EXECUTION_CONTEXT_REVOKED"):
-            s.place_order("pending", "BUY", 310, 1)
+            s.place_order(command_uuid("pending"), "BUY", 310, 1)
 
     with ThreadPoolExecutor(1) as pool:
         with g.lock:
@@ -370,11 +375,11 @@ def test_sdk_19_revocation(env):
 
 def test_sdk_20_system_cancel(env):
     b, g, sdk, s = env
-    a1 = s.place_order("first", "BUY", 310, 1)
+    a1 = s.place_order(command_uuid("first"), "BUY", 310, 1)
     g.issue(generation=2)
-    a2 = sdk.for_mandate("a").place_order("next", "BUY", 310, 1)
+    a2 = sdk.for_mandate("a").place_order(command_uuid("next"), "BUY", 310, 1)
     g.issue("b")
-    foreign = sdk.for_mandate("b").place_order("other", "BUY", 310, 1)
+    foreign = sdk.for_mandate("b").place_order(command_uuid("other"), "BUY", 310, 1)
     manual = b.manual(ACCOUNTS[0], DEMO)
     with error("EXECUTION_CONTEXT_REVOKED"):
         sdk.cancel_mandate("a")
@@ -398,25 +403,25 @@ def test_sdk_21_no_authority():
     with error("EXECUTION_CONTEXT_REVOKED"):
         sdk.for_mandate("a")
     with error("EXECUTION_CONTEXT_REVOKED"):
-        Session(sdk, Grants().issue()).place_order("x", "BUY", 310, 1)
+        Session(sdk, Grants().issue()).place_order(command_uuid("x"), "BUY", 310, 1)
     assert b.calls["place_order"] == 0
 
 
 def test_rejection(env):
     b, _, _, s = env
     b.reject_next("REJECTED_BY_VENUE")
-    order = s.place_order("x", "BUY", 310, 1)
+    order = s.place_order(command_uuid("x"), "BUY", 310, 1)
     assert order.status == Status.REJECTED and order.reason == "REJECTED_BY_VENUE"
-    assert s.place_order("x", "BUY", 310, 1) == order
+    assert s.place_order(command_uuid("x"), "BUY", 310, 1) == order
     assert b.calls["place_order"] == 1 and s.get_balance("RUB").reserved == 0
 
 
 def test_generation_and_account_scopes(env):
     b, g, sdk, s = env
-    first = s.place_order("shared", "BUY", 310, 1)
+    first = s.place_order(command_uuid("shared"), "BUY", 310, 1)
     g.issue("second", account=ACCOUNTS[1])
     other = sdk.for_mandate("second")
-    second = other.place_order("shared", "BUY", 310, 2)
+    second = other.place_order(command_uuid("shared"), "BUY", 310, 2)
     assert first.order_id != second.order_id
     assert s.get_balance("RUB").reserved == 3100
     assert other.get_balance("RUB").reserved == 6200
@@ -424,7 +429,7 @@ def test_generation_and_account_scopes(env):
     with error("EXECUTION_CONTEXT_REVOKED"):
         s.cancel_order(first.order_id)
     with error("EXECUTION_CONTEXT_REVOKED"):
-        s.place_order("shared", "BUY", 310, 1)
+        s.place_order(command_uuid("shared"), "BUY", 310, 1)
     assert b.calls["place_order"] == 2 and b.calls["cancel_order"] == 0
 
 
@@ -439,7 +444,7 @@ def test_missing_data_and_adapter_failure(env, monkeypatch):
         )
         assert s.get_instrument().ticker == "DEMO"
         with error("INVALID_ORDER"):
-            s.place_order("x", "BUY", 310, 1)
+            s.place_order(command_uuid("x"), "BUY", 310, 1)
 
     def unavailable(*_):
         raise RuntimeError("internal detail")

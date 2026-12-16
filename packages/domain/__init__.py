@@ -17,6 +17,10 @@ class Instrument(BaseModel):
 
 
 MESSAGES = {
+    "REPLACE_NOT_ALLOWED": "Заменить можно только активную лимитную заявку без исполнений.",
+    "STOP_NOT_FOUND": "Стоп-заявка не найдена.",
+    "RESERVE_UNCERTAIN": "Сначала сверьте незавершённые заявки.",
+    "INVALID_STOP": "Проверьте параметры и срок стоп-заявки.",
     "MARKET_REQUEST_REJECTED": "Брокер отклонил параметры запроса рыночных данных.",
     "INVALID_MARKET_DATA": "Некорректные рыночные данные. Выполняется сверка.",
     "SUBSCRIPTION_REJECTED": "Источник отклонил подписку.",

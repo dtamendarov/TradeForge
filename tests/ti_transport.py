@@ -84,12 +84,14 @@ class Exchange:
                     "instrument_kind": 2,
                     "min_price_increment": {"nano": 10000000},
                     "buy_available_flag": True,
+                    "sell_available_flag": True,
                     "api_trade_available_flag": True,
                 }
             )
         if name == "GetTradingStatus":
             return response(
                 limit_order_available_flag=self.trading,
+                market_order_available_flag=self.trading,
                 api_trade_available_flag=True,
                 instrument_uid=req.instrument_id,
             )
@@ -103,6 +105,15 @@ class Exchange:
                     }
                 ]
             )
+        if name == "GetMaxLots":
+            return response(
+                buy_limits={"buy_max_lots": 100, "buy_max_market_lots": 100},
+                sell_limits={"sell_max_lots": 100},
+            )
+        if name == "GetStopOrders":
+            return response()
+        if name == "GetOperationsByCursor":
+            return response()
         if name == "GetOrderPrice":
             return (
                 response(executed_commission=MONEY | {"units": 1})
@@ -110,7 +121,8 @@ class Exchange:
                 else response()
             )
         if name == "PostOrder":
-            assert req.direction == 1 and req.order_type == 1
+            assert req.direction in (1, 2) and req.order_type in (1, 2)
+            assert req.HasField("price") == (req.order_type == 1)
             oid = str(100000 + len(self.orders))
             self.orders[oid] = (
                 req.account_id,
@@ -121,7 +133,8 @@ class Exchange:
                     "lots_requested": req.quantity,
                     "lots_executed": 0,
                     "execution_report_status": 4,
-                    "direction": 1,
+                    "direction": req.direction,
+                    "order_type": req.order_type,
                 },
             )
             if self.lost:

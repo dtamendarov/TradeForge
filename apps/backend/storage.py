@@ -8,9 +8,11 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from packages.domain import SDKError
 from packages.domain.mandates import Event, Mandate, MandateState, MandateVersion, Status, now
+from packages.domain.trading import Order, StopOrder, Trade
 from packages.mandate_engine.ports import MemoryStore
 
 KEY_ERROR = "Ключ установки отсутствует или не подходит. Восстановите ключ этой базы"
@@ -140,7 +142,11 @@ class Database:
             for statement in Path(__file__).with_name("001.sql").read_text().split(";"):
                 if statement.strip():
                     c.execute(statement)
-        elif version != 1:
+        if version in (0, 1):
+            for statement in Path(__file__).with_name("002.sql").read_text().split(";"):
+                if statement.strip():
+                    c.execute(statement)
+        elif version != 2:
             raise StorageError("Несовместимая версия базы. Восстановите резервную копию.")
 
     def mac(self, uid):
@@ -230,14 +236,16 @@ class SQLiteStore(MemoryStore):
                         v.snapshot_schema = 0
                 if v.snapshot_schema != 1:
                     v.message = "Несовместимая схема состояния. Доступен только просмотр."
-                row = c.execute("SELECT facts FROM orders WHERE version=?", (str(v.id),)).fetchone()
+                row = c.execute(
+                    "SELECT facts FROM orders WHERE single_use=1 AND version=?", (str(v.id),)
+                ).fetchone()
                 if row:
                     v.execution = json.loads(row[0])
                     v.execution["trades"] = [
                         json.loads(t[0])
                         for t in c.execute(
-                            "SELECT data FROM trades WHERE client_id=? ORDER BY rowid",
-                            (v.execution["client_id"],),
+                            "SELECT data FROM trades WHERE version=? AND client_id=? ORDER BY rowid",
+                            (str(v.id), v.execution["client_id"]),
                         )
                     ]
                 m.versions.append(v)
@@ -281,7 +289,9 @@ class SQLiteStore(MemoryStore):
                 facts = (v.execution or {}).copy()
                 if "preview" in facts:
                     facts["preview"] = {
-                        k: x for k, x in facts["preview"].items() if k != "available"
+                        k: x
+                        for k, x in facts["preview"].items()
+                        if k not in ("available", "available_units")
                     }
                 data = v.model_dump(
                     mode="json",
@@ -317,30 +327,70 @@ class SQLiteStore(MemoryStore):
                 if "client_id" in facts:
                     trades = facts.pop("trades", [])
                     c.execute(
-                        """INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET
+                        """INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,1) ON CONFLICT(version,client_id) DO UPDATE SET
                     broker_number=excluded.broker_number,facts=excluded.facts""",
                         (
                             facts["client_id"],
                             vid,
                             facts.get("external_id"),
                             m.instrument_id,
-                            "BUY",
-                            "LIMIT",
-                            v.parameters["price"],
+                            m.side,
+                            m.order_type,
+                            v.parameters.get("price"),
                             v.parameters["lots"],
                             canonical(facts),
                         ),
                     )
+                    c.execute(
+                        """INSERT INTO commands VALUES(?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(broker,account,uuid) DO UPDATE SET state=excluded.state,checked=excluded.checked""",
+                        (
+                            m.broker_id,
+                            m.account_id,
+                            facts["client_id"],
+                            vid,
+                            "place",
+                            facts["client_id"],
+                            canonical(v.parameters),
+                            facts["created_at"],
+                            facts["status"],
+                            instant,
+                        ),
+                    )
+                    if facts.get("cancel_requested"):
+                        c.execute(
+                            """INSERT INTO commands VALUES(?,?,?,?,?,?,?,?,?,?)
+                          ON CONFLICT(broker,account,uuid) DO UPDATE SET state=excluded.state,checked=excluded.checked""",
+                            (
+                                m.broker_id,
+                                m.account_id,
+                                facts.get("cancel_id", str(v.id)),
+                                vid,
+                                "cancel",
+                                facts["client_id"],
+                                "{}",
+                                instant,
+                                facts["status"],
+                                instant,
+                            ),
+                        )
                     for trade in trades:
                         c.execute(
-                            "INSERT INTO trades VALUES(?,?,?) ON CONFLICT DO NOTHING",
-                            (facts["client_id"], trade["execution_id"], canonical(trade)),
+                            "INSERT INTO trades VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                            (
+                                str(v.id),
+                                facts["client_id"],
+                                trade["execution_id"],
+                                canonical(trade),
+                            ),
                         )
                 if v.status in ACTIVE or ("client_id" in facts and facts["status"] not in FINAL):
                     c.execute(
                         "INSERT INTO reservations VALUES(?,?,?,?,?)",
                         (*m.key, vid, facts.get("status", v.status)),
                     )
+            if not m.template_id:
+                self._reserve_chain(c, m)
         for event in events:
             c.execute(
                 "INSERT INTO events(id,mandate,version,data) VALUES(?,?,?,?)",
@@ -387,3 +437,139 @@ class SQLiteStore(MemoryStore):
             self.saved_generations.update({m.key: self.generations.get(m.key, 0) for m in changed})
             self.saved.update({m.id: m.model_copy(deep=True) for m in changed})
             self.recorded.update(e.id for e in events)
+
+    def _objects(self, c, table, model):
+        condition = "AND x.single_use=0" if table == "orders" else ""
+        rows = c.execute(
+            f"""SELECT x.facts FROM {table} x JOIN versions v ON v.id=x.version
+         JOIN mandates m ON m.id=v.mandate WHERE m.profile=? AND (? IS NULL OR m.account=?) {condition} ORDER BY x.rowid""",
+            (self.profile, self.account, self.account),
+        )
+        return [model.model_validate_json(data) for (data,) in rows]
+
+    def load_objects(self):
+        with self.database.transaction() as c:
+            return self._objects(c, "orders", Order) + self._objects(c, "stops", StopOrder)
+
+    def load_trades(self):
+        with self.database.transaction() as c:
+            return [
+                Trade.model_validate_json(data)
+                for (data,) in c.execute(
+                    """SELECT t.data FROM trades t JOIN orders o ON o.client_id=t.client_id AND o.version=t.version
+            JOIN versions v ON v.id=o.version JOIN mandates m ON m.id=v.mandate WHERE o.single_use=0 AND m.profile=? AND (? IS NULL OR m.account=?)""",
+                    (self.profile, self.account, self.account),
+                )
+            ]
+
+    def pending_cancels(self):
+        with self.database.transaction() as c:
+            return {
+                target
+                for (target,) in c.execute(
+                    """SELECT target FROM commands x JOIN versions v ON v.id=x.version JOIN mandates m ON m.id=v.mandate
+            WHERE m.profile=? AND x.action='cancel' AND x.state='PENDING'""",
+                    (self.profile,),
+                )
+            }
+
+    @staticmethod
+    def _reserve_chain(c, m):
+        if any(v.status in ACTIVE for v in m.versions):
+            return
+        c.execute(
+            "DELETE FROM reservations WHERE version IN (SELECT id FROM versions WHERE mandate=?)",
+            (str(m.id),),
+        )
+        pending = c.execute(
+            """SELECT v.id FROM versions v JOIN (
+           SELECT version FROM orders WHERE single_use=0 AND json_extract(facts,'$.status') NOT IN ('CANCELLED','FILLED','REJECTED')
+           UNION ALL SELECT version FROM stops WHERE json_extract(facts,'$.status') NOT IN ('CANCELLED','EXPIRED','REJECTED')
+           AND (json_extract(facts,'$.status')!='TRIGGERED' OR json_extract(facts,'$.child_external_id') IS NULL)
+        ) x ON x.version=v.id WHERE v.mandate=? LIMIT 1""",
+            (str(m.id),),
+        ).fetchone()
+        if pending:
+            c.execute(
+                "INSERT INTO reservations VALUES(?,?,?,?,?)", (*m.key, pending[0], "RECONCILE")
+            )
+
+    def save_object(self, value, action, trades):
+        ctx = value.context
+        m = self.mandates.get(UUID(ctx.mandate_id))
+        if not m or m.account_id != ctx.account_id or m.instrument_id != ctx.instrument_id:
+            raise SDKError("EXECUTION_CONTEXT_REVOKED")
+        v = m.find(UUID(ctx.version_id))
+        if m.template_id in ("limit_buy", "single_order"):
+            # LimitEngine writes the primary intent and projection in one commit.
+            if (v.execution or {}).get("client_id") != value.client_id or action in (
+                "stop",
+                "replace",
+            ):
+                raise SDKError("EXECUTION_CONTEXT_REVOKED")
+            return
+        self.commit()
+        stop = isinstance(value, StopOrder)
+        oid = value.stop_id if stop else value.order_id
+        vid = ctx.version_id
+        key = (ctx.broker_id, ctx.account_id, value.client_id)
+        at = now().isoformat()
+        with self.database.transaction() as c:
+            if action in ("place", "replace", "stop", "cancel"):
+                uuid = str(uuid4()) if action == "cancel" else value.client_id
+                if c.execute(
+                    "SELECT 1 FROM commands WHERE broker=? AND account=? AND uuid=?",
+                    (*key[:2], uuid),
+                ).fetchone():
+                    raise SDKError("IDEMPOTENCY_CONFLICT")
+                c.execute(
+                    "INSERT INTO commands VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (*key[:2], uuid, vid, action, oid, value.model_dump_json(), at, "PENDING", at),
+                )
+            if action == "cancel_rejected" or (value.resolved if stop else value.status in FINAL):
+                c.execute(
+                    "UPDATE commands SET state=?,checked=? WHERE version=? AND action='cancel' AND target=? AND state='PENDING'",
+                    ("REJECTED" if action == "cancel_rejected" else value.status, at, vid, oid),
+                )
+            if not action:
+                c.execute(
+                    "UPDATE commands SET state=?,checked=? WHERE broker=? AND account=? AND uuid=? AND version=?",
+                    (value.status, at, *key, vid),
+                )
+            if stop:
+                c.execute(
+                    "INSERT INTO stops VALUES(?,?,?) ON CONFLICT(version,client_id) DO UPDATE SET facts=excluded.facts",
+                    (value.client_id, vid, value.model_dump_json()),
+                )
+            else:
+                c.execute(
+                    """INSERT INTO orders VALUES(?,?,?,?,?,?,?,?,?,0) ON CONFLICT(version,client_id) DO UPDATE SET broker_number=excluded.broker_number,facts=excluded.facts""",
+                    (
+                        value.client_id,
+                        vid,
+                        value.external_id,
+                        ctx.instrument_id,
+                        value.side,
+                        value.order_type,
+                        str(value.limit_price) if value.limit_price else None,
+                        value.lots,
+                        value.model_dump_json(),
+                    ),
+                )
+                for (order_id, eid), trade in trades.items():
+                    if order_id == oid:
+                        c.execute(
+                            "INSERT INTO trades VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                            (vid, value.client_id, eid, trade.model_dump_json()),
+                        )
+            self._reserve_chain(c, m)
+            last = c.execute(
+                "SELECT status,filled,reason FROM command_changes WHERE version=? AND object_id=? ORDER BY sequence DESC LIMIT 1",
+                (vid, oid),
+            ).fetchone()
+            change = (value.status, getattr(value, "filled_lots", None), value.reason)
+            if last != change:
+                c.execute(
+                    "INSERT INTO command_changes(version,object_id,status,filled,reason,at) VALUES(?,?,?,?,?,?)",
+                    (vid, oid, *change, at),
+                )

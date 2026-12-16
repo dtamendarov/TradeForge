@@ -155,7 +155,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       m.interval,
     )}</label>
     <label>Глубина<input name="mdDepth" type="number" min="0" step="1" value="${esc(String(m.depth))}"></label>
-    ${btn("md-start", "Подписаться", "primary write")}</div>`
+    ${btn("md-start", "Подписаться", "primary write", m.loading ? "data-busy disabled" : "")}</div>`
     }
     <div id="mdData">${marketData()}</div></section>`;
   }
@@ -165,14 +165,27 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const items = s.broker?.connected
         ? []
         : s.settings.instruments.map((id, i) => [id, i ? "DEMO2" : "DEMO"]);
-      market = { items, share: items[0]?.[0], query: "", interval: "1m", depth: 200, events: [] };
+      market = {
+        loading: true,
+        items,
+        share: items[0]?.[0],
+        query: "",
+        interval: "1m",
+        depth: 200,
+        events: [],
+      };
       const current = market;
       render();
       const options = await request("market-options");
-      if (current === market && options?.ok && market.depth === 200) {
+      if (current !== market) return;
+      market.loading = false;
+      if (options?.ok && !market.depthEdited) {
         market.depth = options.data.limits.default;
-        render();
+        const field = $('[name="mdDepth"]');
+        if (field) field.value = market.depth;
       }
+      $('[data-act="md-start"]')?.removeAttribute("data-busy");
+      lock();
       return;
     }
     const m = market;
@@ -1620,6 +1633,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const key = { mdDepth: "depth", mdQuery: "query", mdShare: "share", mdInterval: "interval" }[
         el.name
       ];
+      if (key === "depth") market.depthEdited = true;
       if (key) market[key] = key === "depth" ? el.valueAsNumber : el.value;
       return;
     }

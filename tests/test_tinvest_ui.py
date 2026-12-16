@@ -178,8 +178,7 @@ def test_ti19_ti21_p23(studio, sandbox):
     expect(toggle).to_be_checked()
 
 
-def test_connect_after_stalled_refresh(studio):
-    page, wire = studio
+def mount_studio(page):
     path = Path("apps/frontend/studio")
     source = "\n".join(
         (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
@@ -192,13 +191,36 @@ def test_connect_after_stalled_refresh(studio):
           document.body.replaceChildren(host)
           const parentElement=host.attachShadow({mode:"open"})
           window.calls=[]
-          module.default({parentElement,data:{online:true,accounts:["a"],cards:[],instruments:[],
+          const data={online:true,accounts:["a"],cards:[],instruments:["demo-equity-01"],
             version:{version:"test"},health:{adapter:"mock"},broker:{connected:false,session_id:null,
-            endpoints:{sandbox:"sandbox",production:"production"}}},
-            setTriggerValue:(_,cmd)=>window.calls.push(cmd.action)})
+            endpoints:{sandbox:"sandbox",production:"production"}}}
+          const trigger=(_,cmd)=>{window.lastCommand=cmd;window.calls.push(cmd.action)}
+          window.reply=reply=>parentElement.studio({...data,id:window.lastCommand.id,reply},trigger)
+          module.default({parentElement,data,setTriggerValue:trigger})
         }""",
         source,
     )
+
+
+def test_market_options_during_refresh(studio):
+    page, _ = studio
+    mount_studio(page)
+    page.locator("header [data-act=refresh]").click()
+    page.locator("[data-act=md-open]").click()
+    page.locator("[name=mdDepth]").fill("3")
+    start = page.locator("[data-act=md-start]")
+    expect(start).to_be_disabled()
+    page.evaluate("window.reply(null)")
+    expect(start).to_be_disabled()
+    page.evaluate("window.reply({ok:true,data:{limits:{default:200}}})")
+    start.click()
+    assert page.evaluate("window.calls") == ["refresh", "market-options", "market-subscribe"]
+    assert page.evaluate("window.lastCommand.body.depth") == 3
+
+
+def test_connect_after_stalled_refresh(studio):
+    page, wire = studio
+    mount_studio(page)
     page.locator("header [data-act=refresh]").click()
     page.locator("header [data-act=broker]").click()
     token = page.locator("[name=token]")

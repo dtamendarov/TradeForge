@@ -27,6 +27,7 @@ class Exchange:
         self.trading = True
         self.commission = True
         self.requests = []
+        self.operations = []
 
     def connect(self, address):
         self.addresses.append(address)
@@ -113,7 +114,7 @@ class Exchange:
         if name == "GetStopOrders":
             return response()
         if name == "GetOperationsByCursor":
-            return response()
+            return response(items=self.operations)
         if name == "GetOrderPrice":
             return (
                 response(executed_commission=MONEY | {"units": 1})

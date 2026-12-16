@@ -102,11 +102,35 @@ class AccountMethods:
         for x in result.items:
             if x.broker_account_id and x.broker_account_id != account:
                 raise SDKError("ACCOUNT_UNAVAILABLE")
+            quantity = x.quantity if x.type in (15, 22) and x.quantity > 0 else None
+            done = None
+            if (
+                quantity
+                and 0 <= x.quantity_done <= quantity
+                and (x.quantity_done or x.quantity_rest == quantity)
+            ):
+                done = x.quantity_done
+            status = {1: "EXECUTED", 2: "CANCELLED", 3: "IN_PROGRESS"}.get(x.state, "UNKNOWN")
+            if (
+                x.state == 1
+                and quantity
+                and (x.quantity_rest > 0 or done is not None and done < quantity)
+            ):
+                status = "PARTIALLY_FILLED" if done else "UNKNOWN"
             items[x.id] = Operation(
+                status=status,
+                quantity=quantity,
+                quantity_done=done,
+                cancelled_at=instant(x.cancel_date_time)
+                if x.HasField("cancel_date_time")
+                else None,
+                cancel_reason=x.cancel_reason or None,
                 id=x.id,
                 at=instant(x.date),
                 name=x.name,
-                kind={15: "BUY", 22: "SELL"}.get(x.type, "OTHER"),
+                kind={1: "DEPOSIT", 9: "WITHDRAWAL", 15: "BUY", 19: "BROKER_FEE", 22: "SELL"}.get(
+                    x.type, "OTHER"
+                ),
                 instrument_id=x.instrument_uid,
                 payment=decimal(x.payment) if x.HasField("payment") else None,
                 currency=x.payment.currency.upper(),

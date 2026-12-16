@@ -489,6 +489,9 @@ class MockAdapter(BrokerAdapter):
                 rows.append(
                     Operation(
                         id=t.execution_id,
+                        status="EXECUTED",
+                        quantity=t.units,
+                        quantity_done=t.units,
                         at=t.executed_at,
                         instrument_id=instrument,
                         kind=order.side,

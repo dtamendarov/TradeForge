@@ -515,7 +515,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const { m, v } = c;
     const r = await request(action, { revision: m.revision, ...extra }, m, v);
     if (r?.data.code === "ACTIVE_MANDATE_CONFLICT") {
-      const owner = s.cards.find((x) => x.id === r.data.details.mandate_id);
+      const owner = s.cards.find((x) => x.id === r.data.details?.mandate_id);
       if (owner && active(owner)?.id === r.data.details.version_id) return replace(c, owner);
     }
     if (fail(r, c)) return;
@@ -527,6 +527,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     }
     showCard(updated, action === "versions" ? updated.versions.at(-1).id : v.id);
   }
+  function runtimeSummary(m, v) {
+    const spec = v.runtime_info?.spec || {};
+    return `<p>${esc(s.broker?.connected ? environment(s.broker) : "Mock")} · ${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
+    <p>${esc(m.description)}</p><p>${m.parameter_schema.map((p) => esc(p.name + " · " + show(p, v.parameters[p.key]))).join("<br>")}</p>
+    <p>Подписки и расписание</p><pre>${esc(JSON.stringify([...(spec.subscriptions || []), ...(spec.timers || []), ...(spec.schedules || [])], null, 2))}</pre>
+    <p>Алгоритм может многократно покупать и продавать, заменять и отменять заявки, выставлять и отменять брокерские стопы. Ошибка в коде может привести к убытку. Рекомендуется отдельный счёт.</p>
+    <p class="warning">Локальный стоп проверяет алгоритм. При остановке TradeForge проверка цены прекращается. Выставленные заявки могут остаться у брокера. Брокерский стоп действует по условиям брокера.</p>`;
+  }
   function replace(c, source) {
     const { m, v } = c,
       old = active(source);
@@ -536,23 +544,33 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       `<p>${esc(accountName(m.account_id))} · ${esc(m.ticker)}</p>
   <p>${esc(source.name)} · v${old.version} → ${esc(m.name)} · v${v.version}</p>
   ${m.id === source.id ? "" : "<p class='warning'>Прежнее поручение прекратит работу. Новый алгоритм получит собственное начальное состояние.</p>"}
+  ${m.executor === "python" ? runtimeSummary(m, v) + `<p>Прежние подписки и состояние</p><pre>${esc(JSON.stringify([old.runtime_info?.spec?.subscriptions, old.state], null, 2))}</pre><p>Обязательства</p>${ordersView(s, source)}` : ""}
   ${comparison(m, old, v)}<div class="row wrap">${btn("dismiss", "Оставить текущее", "box")}${btn("replace", `Заменить v${old.version} на v${v.version}`, "primary write")}</div>`,
       () => {
         modal.close();
         mutate(
           "replace",
-          { source_mandate_id: source.id, source_version_id: old.id, source_revision: source.revision },
+          {
+            confirmation: v.runtime_info?.confirmation,
+            source_mandate_id: source.id,
+            source_version_id: old.id,
+            source_revision: source.revision,
+          },
           c,
         );
       },
     );
   }
-  function form(action, c = context(s)) {
+  function form(action, c = context(s), instrument = null) {
     const { m, v } = c,
       copy = action === "copy",
       create = action === "create";
     const x = create
-      ? { ...s.settings.template, account_id: s.account, instrument_id: s.settings.instruments[0] }
+      ? {
+          ...s.settings.template,
+          account_id: s.account,
+          instrument_id: instrument || s.settings.instruments[0],
+        }
       : m;
     const label = create ? "Создать поручение" : copy ? "Создать копию" : "Сохранить определение";
     const fields = {
@@ -564,11 +582,25 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     };
     dialog(
       label,
-      `<form><div class="row wrap"><label>Счёт${choice("account_id", "Целевой счёт", accounts(s), x.account_id)}</label>
+      `<form>${
+        create
+          ? choice(
+              "executor",
+              "Исполнитель",
+              instrument
+                ? [["python", "Python-поручение"]]
+                : [
+                    ["standard", "Учебный пример"],
+                    ["python", "Python-поручение"],
+                  ],
+              instrument ? "python" : "standard",
+            )
+          : ""
+      }<div class="row wrap"><label>Счёт${choice("account_id", "Целевой счёт", accounts(s), x.account_id)}</label>
   <label>Инструмент${choice(
     "instrument_id",
     "Инструмент",
-    s.settings.instruments.map((id) => [id, id]),
+    (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id]),
     x.instrument_id,
   )}</label></div>
   ${
@@ -588,11 +620,44 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           )
           .join("")
   }
+  ${!copy ? `<label id="fileBlock" hidden>Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
   <div class="row">${btn("dismiss", "Отмена", "box")}<i></i><button class="primary write">${label}</button></div></form>`,
     );
+    if (!copy) {
+      const update = () => {
+        const python = create ? ask("[name=executor]").value === "python" : m.executor === "python";
+        ask("#fileBlock").hidden = !python;
+        if (create) {
+          ask("[name=script]").value = python ? "" : x.script;
+          if (python)
+            for (const key of ["name", "description", "algorithm", "instruction"])
+              ask("[name=" + key + "]").value = "";
+        }
+      };
+      if (create) ask("[name=executor]").onchange = update;
+      update();
+      ask("#fileBlock input").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 262144 || !file.name.endsWith(".py"))
+          return (ask(".error").textContent = "Выберите файл .py до 256 КиБ");
+        try {
+          ask("[name=script]").value = new TextDecoder("utf-8", { fatal: true }).decode(
+            await file.arrayBuffer(),
+          );
+        } catch {
+          ask(".error").textContent = "Используйте кодировку UTF-8";
+        }
+      };
+    }
     ask("form").onsubmit = async (e) => {
       e.preventDefault();
       const body = Object.fromEntries(new FormData(e.target));
+      if (body.executor === "python") {
+        body.parameters = {};
+        body.algorithm = body.algorithm || body.description;
+        body.instruction = body.instruction || body.description;
+      }
       const r = await request(
         action,
         create ? { ...s.settings.template, ...body } : { ...body, revision: m.revision },
@@ -1197,13 +1262,64 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         for (const x of reply.data.items) {
           if (seen.has(x.id)) continue;
           seen.add(x.id);
-          const line = document.createElement("p");
-          line.textContent = [
-            time(s, x.at, true),
-            x.name,
-            x.payment == null ? "—" : x.payment + " " + x.currency,
-          ].join(" · ");
-          target.append(line);
+          if (!target.querySelector("table")) {
+            target.innerHTML = `<table aria-label="История операций">
+              <thead><tr><th scope="col">Дата и время · ${s.tz === "UTC" ? "UTC" : "МСК"}</th>
+              <th scope="col">Операция</th><th scope="col">Наименование</th>
+              <th scope="col">Статус</th><th scope="col">Исполнено, шт.</th>
+              <th scope="col">Сумма</th></tr></thead><tbody></tbody></table>`;
+          }
+          const row = target.querySelector("tbody").insertRow();
+          const kind = {
+            BUY: "Покупка",
+            SELL: "Продажа",
+            BROKER_FEE: "Комиссия брокера",
+            DEPOSIT: "Пополнение",
+            WITHDRAWAL: "Вывод",
+          }[x.kind];
+          const status =
+            {
+              EXECUTED: "Исполнена",
+              PARTIALLY_FILLED: "Частично исполнена",
+              CANCELLED: "Отменена",
+              IN_PROGRESS: "В процессе",
+            }[x.status] || "Статус неизвестен";
+          const cell = (value) => {
+            const td = row.insertCell();
+            td.textContent = value;
+            return td;
+          };
+          const note = (td, value) => {
+            const small = document.createElement("small");
+            small.textContent = value;
+            td.append(small);
+          };
+          const [date, clock] = time(s, x.at, true).split(", ");
+          const stamp = cell(date);
+          if (clock) note(stamp, clock);
+          cell(kind || "Прочее");
+          cell(x.name || "—");
+          const state = cell("");
+          const badge = document.createElement("span");
+          badge.className = "operation-status";
+          badge.dataset.status = x.status;
+          badge.textContent = status;
+          state.append(badge);
+          if (x.cancelled_at) note(state, "Отмена · " + time(s, x.cancelled_at, true));
+          if (x.cancel_reason) note(state, x.cancel_reason);
+          cell(x.quantity == null ? "—" : (x.quantity_done ?? "—") + " из " + x.quantity);
+          if (x.payment == null) {
+            cell("—");
+            continue;
+          }
+          const unfilled = x.status === "CANCELLED" && x.quantity_done === 0;
+          const raw = String(x.payment);
+          const parts = (unfilled ? raw.replace(/^-/, "") : raw).split(".");
+          parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+          const amount = parts.join(",");
+          const money = cell(amount + " " + x.currency);
+          if (unfilled) note(money, "Сумма заявки");
+          else if (x.status !== "EXECUTED") note(money, "По данным брокера");
         }
         if (!seen.size) target.textContent = "Операций за период нет";
         cursor = reply.data.cursor;
@@ -1224,6 +1340,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         [
           ["limit_buy", "Лимитная покупка"],
           ["single_order", "Разовая заявка"],
+          ["python", "Python-поручение"],
         ],
         "limit_buy",
       )}</label>
@@ -1249,6 +1366,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         } else {
           const instrument_id = results[el.dataset.n].instrument_id;
           const r = await brokerCall("select", { instrument_id, account_id: s.account });
+          if (r.ok && modal.open && ask("[name=template]").value === "python")
+            return form("create", context(s), instrument_id);
           if (!fail(r) && modal.open)
             limitInputs(r.data, ask("[name=template]").value === "single_order");
         }
@@ -1756,11 +1875,17 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         return stale(c);
       case "start":
         if (m.template_id) return confirmBuy(c);
+        if (m.executor === "python" && !a)
+          return dialog(
+            "Запуск Python-поручения",
+            runtimeSummary(m, v) + btn("yes", "Подтвердить запуск", "primary write"),
+            () => mutate("start", { confirmation: v.runtime_info.confirmation }, c),
+          );
         return a ? replace(c, m) : mutate("start", {}, c);
       case "reconcile":
         return mutate("reconcile", {}, c);
       case "cancel":
-        if (v.status === "INTERRUPTED")
+        if (v.status === "INTERRUPTED" && m.executor !== "python")
           return dialog(
             "Отменить заявку?",
             `<p>${esc(m.ticker)} · v${v.version} · Остаток ${v.execution.remaining_lots} лот. Уже купленные акции останутся на счёте.</p>${btn("dismiss", "Назад", "box")}${btn("yes", "Подтвердить отмену", "danger box write")}`,

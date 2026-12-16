@@ -60,7 +60,7 @@ FIELDS = {
     "SellLimits": "1 sell_max_lots int64",
     "HistoryFilter": "1 account_id string 2 instrument_id string 6 from Time 7 to Time 11 cursor string 12 limit int32 13 operation_types *int32",
     "Operations": "1 has_next bool 2 next_cursor string 6 items *Operation",
-    "Operation": "6 broker_account_id string 16 id string 18 name string 21 date Time 22 type int32 31 instrument_uid string 41 payment Money",
+    "Operation": "6 broker_account_id string 16 id string 18 name string 21 date Time 22 type int32 24 state int32 31 instrument_uid string 41 payment Money 51 quantity int64 52 quantity_rest int64 53 quantity_done int64 56 cancel_date_time Time 57 cancel_reason string",
     "Replacement": "1 account_id string 6 order_id string 7 idempotency_key string 11 quantity int64 12 price Quote 13 price_type int32",
     "StopCommand": "2 quantity int64 3 price Quote 4 stop_price Quote 5 direction int32 6 account_id string 7 expiration_type int32 8 stop_order_type int32 9 expire_date Time 10 instrument_id string 11 exchange_order_type int32 14 price_type int32 15 order_id string",
     "StopResult": "1 stop_order_id string 2 order_request_id string",

@@ -225,7 +225,7 @@ class SQLiteStore(MemoryStore):
                 if v.snapshot_schema == 1:
                     try:
                         state = MandateState.model_validate_json(snapshot)
-                        if any(
+                        if m.executor != "python" and any(
                             k not in m.state_schema or type(val) != type(m.state_schema[k])
                             for k, val in state.state.items()
                         ):
@@ -384,6 +384,9 @@ class SQLiteStore(MemoryStore):
                                 canonical(trade),
                             ),
                         )
+                if v.status == Status.STARTING and m.key in self.owners:
+                    # An existing RUNNING version retains the reservation during preparation.
+                    continue
                 if v.status in ACTIVE or ("client_id" in facts and facts["status"] not in FINAL):
                     c.execute(
                         "INSERT INTO reservations VALUES(?,?,?,?,?)",

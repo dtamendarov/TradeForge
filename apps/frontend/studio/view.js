@@ -350,12 +350,30 @@ function parameters(s, c) {
     .join("");
   const header = `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`;
   return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
- ${observation(s, v)}${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
+ ${
+   m.executor === "python"
+     ? `<h3>Python · ${esc(statuses[v.status])}</h3>
+ <p>Запуск · ${time(s, v.started_at, true)} · Очередь · ${v.runtime_info.queue ?? "—"} · Источники · ${esc(v.runtime_info.sources === "READY" ? "Доступны" : v.runtime_info.sources ? "Данные недоступны" : "—")}</p>
+ <p>Последняя сверка · ${time(s, v.runtime_info.last_good, true)}</p><p>Обработка · ${time(s, v.runtime_info.last, true)} · ${esc(v.runtime_info.handler || "—")} · № ${v.runtime_info.sequence ?? 0}</p>
+ <pre>${esc(JSON.stringify({ Состояние: v.state, Таймеры: v.runtime_info.timers || v.runtime_info.spec?.timers, Расписание: v.runtime_info.spec?.schedules, Подписки: v.runtime_info.spec?.subscriptions || m.subscription_schema }, null, 2))}</pre>`
+     : ""
+ }
+ ${observation(s, v)}${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason] || v.finish_reason || "")} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;
 }
 function actions({ m, v, b, a }) {
   if (m.versions.some((x) => x.snapshot_schema !== undefined && x.snapshot_schema !== 1))
     return "Несовместимая схема состояния. Доступен только просмотр.";
+  if (
+    m.executor === "python" &&
+    ["INTERRUPTED", "FAILED"].includes(v.status) &&
+    m.versions.some((x) =>
+      x.order_chain?.some(
+        (o) => !["CANCELLED", "FILLED", "REJECTED", "EXPIRED", "TRIGGERED"].includes(o.status),
+      ),
+    )
+  )
+    return btn("cancel", "Отменить свои заявки", "danger write");
   if (v.status === "INTERRUPTED") {
     const o = v.execution;
     return (
@@ -403,7 +421,7 @@ function journal(s, { m, t, v }) {
    s.compact
      ? ""
      : !log
-       ? m.template_id
+       ? m.template_id || m.executor === "python"
          ? ordersView(s, m)
          : '<p class="muted pad">Данные о заявках недоступны</p>'
        : `<div class="scroll" id="events"><div class="event labels"><span>Время · ${zone}</span><span>Версия</span><span>Действие</span><span>Результат</span></div>

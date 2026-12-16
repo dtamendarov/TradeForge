@@ -188,13 +188,13 @@ class LimitEngine(Engine):
 
     def read(self, mid):
         m = super().read(mid)
-        if not m.template_id:
+        if not m.template_id and m.executor != "python":
             for obj in self.sdk.objects(mid):
                 row = obj.model_dump(mode="json", exclude={"context"})
                 row["trades"] = [t.model_dump(mode="json") for t in self.sdk.executions(obj)]
                 m.find(UUID(obj.context.version_id)).order_chain.append(row)
         for v in m.versions:
-            if v.status == Status.READY:
+            if v.status == Status.READY and m.template_id:
                 if self.db.occupied(m.key):
                     v.blocked_reason = (
                         "Инструмент занят. Дождитесь исполнения или подтверждения отмены."

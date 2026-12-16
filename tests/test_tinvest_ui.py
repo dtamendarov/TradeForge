@@ -210,12 +210,15 @@ def test_connect_after_stalled_refresh(studio):
     assert not wire.addresses
 
 
-def test_account_and_market_purchase(studio):
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_account_and_market_purchase(studio, theme):
     page, wire = studio
 
     def click(name):
         page.get_by_role("button", name=name, exact=True).click()
 
+    page.emulate_media(color_scheme=theme)
+    page.reload()
     page.locator("header [data-act=broker]").click()
     page.locator("[name=token]").fill("fixture")
     click("Подключить песочницу")
@@ -226,6 +229,50 @@ def test_account_and_market_purchase(studio):
     expect(page.locator("dialog")).to_contain_text("Активные стоп-заявки")
     click("Показать операции")
     expect(page.locator("#history")).to_contain_text("Операций за период нет")
+    wire.operations = [
+        {
+            "id": "cancel",
+            "type": 15,
+            "name": "Сбербанк",
+            "state": 2,
+            "quantity": 100,
+            "quantity_rest": 100,
+            "payment": {"currency": "rub", "units": -27010},
+        },
+        {
+            "id": "partial",
+            "type": 22,
+            "state": 1,
+            "quantity": 10,
+            "quantity_done": 4,
+            "quantity_rest": 6,
+        },
+        {"id": "fee", "type": 19, "state": 1},
+        {"id": "missing", "type": 15},
+        {"id": "pending", "type": 15, "state": 3},
+    ]
+    click("Показать операции")
+    expect(page.locator("html")).to_have_attribute(
+        "data-tradeforge", "cobalt" if theme == "dark" else "porcelain"
+    )
+    expect(page.locator("#history th")).to_have_count(6)
+    rows = page.locator("#history tbody tr")
+    expect(rows.nth(0).locator("td").nth(1)).to_have_text("Покупка")
+    expect(rows.nth(0).locator("td").nth(2)).to_have_text("Сбербанк")
+    expect(rows.nth(0)).to_contain_text("0 из 100")
+    expect(rows.nth(0)).to_contain_text("27 010 RUB")
+    expect(rows.nth(0)).to_contain_text("Сумма заявки")
+    expect(rows.nth(1)).to_contain_text("4 из 10")
+    expect(rows.nth(2)).to_contain_text("Комиссия брокера")
+    badges = page.locator("#history .operation-status")
+    expect(badges).to_have_text(
+        ["Отменена", "Частично исполнена", "Исполнена", "Статус неизвестен", "В процессе"]
+    )
+    colors = badges.evaluate_all(
+        "nodes=>nodes.map(n=>getComputedStyle(n,'::before').backgroundColor)"
+    )
+    assert len(set(colors)) == 5 and "rgba(0, 0, 0, 0)" not in colors
+    assert page.locator("#history").evaluate("n=>n.scrollWidth<=n.clientWidth")
     page.locator("dialog [data-act=dismiss]").first.click()
     click("Новое поручение")
     page.locator("[name=template]").select_option("single_order")

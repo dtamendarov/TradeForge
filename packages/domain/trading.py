@@ -189,6 +189,13 @@ class Account(Snapshot):
 
 
 class Operation(Snapshot):
+    status: Literal["EXECUTED", "PARTIALLY_FILLED", "CANCELLED", "IN_PROGRESS", "UNKNOWN"] = (
+        "UNKNOWN"
+    )
+    quantity: int | None = None
+    quantity_done: int | None = None
+    cancelled_at: Instant | None = None
+    cancel_reason: str | None = None
     id: str
     at: Instant
     instrument_id: str

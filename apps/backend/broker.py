@@ -16,6 +16,7 @@ from packages.domain import SDKError
 from packages.domain.mandates import Model, Text
 from packages.mandate_engine.authority import EngineAuthority
 from packages.mandate_engine.limit import LimitEngine
+from packages.mandate_runtime.v1.manager import Manager
 from packages.trading_sdk import TradingSDK
 
 
@@ -79,6 +80,9 @@ class Broker:
     def __init__(self, mock, factory, endpoints, database):
         self.mock = mock
         self.market = MarketService(mock.sdk)
+        if not database.error:
+            mock.sdk.restore()
+        Manager(mock, self.market)
         self.factory = factory
         self.endpoints = endpoints
         self.database = database
@@ -177,16 +181,24 @@ class Broker:
             except Exception:
                 a.close()
                 raise
+            if self.mock.python.runs or self.mock.python.preparing:
+                a.close()
+                self.live = None
+                raise SDKError("ACTIVE_ACCOUNT")
+            self.mock.python.shutdown()
             self.market.close()
             self.market = MarketService(self.live.sdk)
+            Manager(self.live, self.market)
             self.sid = str(uuid4())
             self.error = None
             return self.status()
 
     def close(self, reason="DISCONNECT"):
         with self.lock:
+            (self.live or self.mock).python.shutdown()
             self.market.close()
             self.market = MarketService(self.mock.sdk)
+            Manager(self.mock, self.market)
             if not self.live:
                 return
             e = self.live
@@ -264,9 +276,12 @@ class Broker:
             raise SDKError("ACCOUNT_UNAVAILABLE")
         a.check_account(account)
         if account != engine.db.account:
-            if engine.pending or engine.unsettled():
+            if engine.pending or engine.unsettled() or engine.python.runs:
                 raise SDKError("ACTIVE_ACCOUNT")
             self.live = engine = self.engine(a, engine.db.profile, account)
+            self.market.close()
+            self.market = MarketService(engine.sdk)
+            Manager(engine, self.market)
         for mid, (session, order) in tuple(engine.pending.items()):
             if session is None and not defer:
                 engine.reconcile(mid, UUID(order.context.version_id))

@@ -17,9 +17,11 @@ jobs:
       - run: uv run --no-sync playwright install --with-deps chromium --only-shell
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
+      - run: docker build -t tf-worker-test:08 -f infrastructure/worker.Dockerfile .
       - run: docker compose up --build --wait --wait-timeout 90
       - run: uv run --no-sync pytest -q
         env:
+          TF_TEST_WORKER: "1"
           BACKEND_URL: http://127.0.0.1:8000
       - if: always()
         run: docker compose down

@@ -37,6 +37,7 @@ async def lifespan(app):
     def markets():
         while not done.wait(0.2):
             broker.market.tick()
+            (broker.live or broker.mock).python.poll()
 
     market_thread = Thread(target=markets, daemon=True)
     market_thread.start()

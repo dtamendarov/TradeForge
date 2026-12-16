@@ -53,7 +53,9 @@ class Model(BaseModel):
 class Parameter(Model):
     key: Text
     name: Text
-    type: Literal["integer", "decimal", "percent", "boolean", "enum"]
+    type: Literal[
+        "integer", "decimal", "percent", "boolean", "enum", "datetime", "string", "interval", "list"
+    ]
     required: StrictBool = True
     unit: str = ""
     default: Scalar | None = None
@@ -62,7 +64,10 @@ class Parameter(Model):
     options: list[Text] = []
 
     def check(self, value, bounds=True):
-        if self.type == "boolean":
+        if self.type in ("string", "interval", "datetime", "list"):
+            if not isinstance(value, str):
+                return "Требуется строка"
+        elif self.type == "boolean":
             if type(value) is not bool:
                 return "Требуется логическое значение"
         elif self.type == "enum":
@@ -101,6 +106,7 @@ class Parameter(Model):
 
 
 class Definition(Model):
+    executor: Literal["standard", "python"] = "standard"
     template_id: Literal["limit_buy", "single_order"] | None = None
     side: Literal["BUY", "SELL"] = "BUY"
     order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
@@ -158,7 +164,7 @@ class Definition(Model):
 
 class MandateState(BaseModel):
     phase: str | None = None
-    state: Values = {}
+    state: dict = {}
 
 
 class Change(BaseModel):
@@ -170,6 +176,7 @@ class Change(BaseModel):
 
 
 class MandateVersion(MandateState):
+    runtime_info: dict = {}
     order_chain: list[dict] = Field(default_factory=list)
     execution: dict | None = Field(
         default=None,

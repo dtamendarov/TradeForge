@@ -1,0 +1,6218 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TradeForge",
+    "version": "0.8.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/version": {
+      "get": {
+        "summary": "Version",
+        "operationId": "version_version_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instruments/{instrument_id}": {
+      "get": {
+        "summary": "Instrument",
+        "operationId": "instrument_api_v1_instruments__instrument_id__get",
+        "parameters": [
+          {
+            "name": "instrument_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instrument Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instrument"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__routes__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__routes__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/summary": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Summary",
+        "operationId": "summary_api_v1_account_summary_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Scope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/positions": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Positions",
+        "operationId": "positions_api_v1_account_positions_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Scope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Position"
+                  },
+                  "title": "Response Positions Api V1 Account Positions Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/operations": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Operations",
+        "operationId": "operations_api_v1_account_operations_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/History"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/mandates/{mid}/orders": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Objects",
+        "description": "Ordinary orders, replacement links, stops, child IDs and executions.",
+        "operationId": "objects_api_v1_account_mandates__mid__orders_get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Objects Api V1 Account Mandates  Mid  Orders Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/mandates/{mid}/orders/{identifier}/reconcile": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Reconcile",
+        "operationId": "reconcile_api_v1_account_mandates__mid__orders__identifier__reconcile_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Identifier"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Reconcile Api V1 Account Mandates  Mid  Orders  Identifier  Reconcile Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/market/capabilities": {
+      "get": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Options",
+        "operationId": "options_api_v1_market_capabilities_get",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Options"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/market/subscriptions": {
+      "post": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Subscribe",
+        "operationId": "subscribe_api_v1_market_subscriptions_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Demand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/market/subscriptions/{sid}/status": {
+      "get": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_v1_market_subscriptions__sid__status_get",
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/market/subscriptions/{sid}": {
+      "get": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Snapshot",
+        "operationId": "snapshot_api_v1_market_subscriptions__sid__get",
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/View"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Unsubscribe",
+        "operationId": "unsubscribe_api_v1_market_subscriptions__sid__delete",
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Unsubscribe Api V1 Market Subscriptions  Sid  Delete"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/market/subscriptions/{sid}/events": {
+      "get": {
+        "tags": [
+          "Market data"
+        ],
+        "summary": "Events",
+        "operationId": "events_api_v1_market_subscriptions__sid__events_get",
+        "parameters": [
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Sid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Diagnostics"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/broker/session": {
+      "get": {
+        "summary": "Session",
+        "operationId": "session_api_v1_broker_session_get",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/connect": {
+      "post": {
+        "summary": "Connect",
+        "operationId": "connect_api_v1_broker_connect_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Connect"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrokerStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/disconnect": {
+      "post": {
+        "summary": "Disconnect",
+        "operationId": "disconnect_api_v1_broker_disconnect_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Disconnect"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/open": {
+      "post": {
+        "summary": "Open Account",
+        "operationId": "open_account_api_v1_broker_open_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/deposit": {
+      "post": {
+        "summary": "Deposit",
+        "operationId": "deposit_api_v1_broker_deposit_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Deposit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/account": {
+      "post": {
+        "summary": "Account",
+        "operationId": "account_api_v1_broker_account_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/search": {
+      "post": {
+        "summary": "Search",
+        "operationId": "search_api_v1_broker_search_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/broker/select": {
+      "post": {
+        "summary": "Select",
+        "operationId": "select_api_v1_broker_select_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Сессия устарела или токен недействителен"
+          },
+          "409": {
+            "description": "Конфликт сессии или активные заявки"
+          },
+          "503": {
+            "description": "Хранилище или источник недоступны"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Create",
+        "operationId": "create_api_v1_mandates_post",
+        "parameters": [
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Create"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Listing",
+        "operationId": "listing_api_v1_mandates_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "instrument_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Instrument Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Status"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Mandate"
+                  },
+                  "title": "Response Listing Api V1 Mandates Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}": {
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Read",
+        "operationId": "read_api_v1_mandates__mid__get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Edit",
+        "operationId": "edit_api_v1_mandates__mid__patch",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Edit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/copy": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Copy",
+        "operationId": "copy_api_v1_mandates__mid__copy_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Copy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/events": {
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Events",
+        "operationId": "events_api_v1_mandates__mid__events_get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version Id"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Event"
+                  },
+                  "title": "Response Events Api V1 Mandates  Mid  Events Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions": {
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Versions",
+        "operationId": "versions_api_v1_mandates__mid__versions_get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MandateVersion"
+                  },
+                  "title": "Response Versions Api V1 Mandates  Mid  Versions Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "New Version",
+        "operationId": "new_version_api_v1_mandates__mid__versions_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FromVersion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}": {
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Version",
+        "operationId": "version_api_v1_mandates__mid__versions__vid__get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandateVersion"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Configure",
+        "operationId": "configure_api_v1_mandates__mid__versions__vid__patch",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Configure"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/validate": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Validate",
+        "operationId": "validate_api_v1_mandates__mid__versions__vid__validate_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Command"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/start": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Start",
+        "operationId": "start_api_v1_mandates__mid__versions__vid__start_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/replace": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Replace",
+        "operationId": "replace_api_v1_mandates__mid__versions__vid__replace_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Replace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/reconcile": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Повторить сверку связанной заявки без размещения и отмены",
+        "operationId": "reconcile_api_v1_mandates__mid__versions__vid__reconcile_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/cancel": {
+      "post": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Cancel",
+        "operationId": "cancel_api_v1_mandates__mid__versions__vid__cancel_post",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Cancel"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Остановка не подтверждена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Mandate"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandates/{mid}/versions/{vid}/diagnostics": {
+      "get": {
+        "tags": [
+          "Поручения"
+        ],
+        "summary": "Diagnostics",
+        "operationId": "diagnostics_api_v1_mandates__mid__versions__vid__diagnostics_get",
+        "parameters": [
+          {
+            "name": "mid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Mid"
+            }
+          },
+          {
+            "name": "vid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Vid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "After"
+            }
+          },
+          {
+            "name": "X-TradeForge-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся.",
+              "title": "X-Tradeforge-Session"
+            },
+            "description": "Идентификатор действующей сессии T-Invest. Для автономного Mock не передаётся."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "STALE_SESSION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID_PARAMETERS INVALID_DEFINITION",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/apps__backend__mandates__Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Balance": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "total": {
+            "type": "string",
+            "title": "Total"
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved"
+          },
+          "available": {
+            "type": "string",
+            "title": "Available"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "currency",
+          "total",
+          "reserved",
+          "available"
+        ],
+        "title": "Balance"
+      },
+      "BrokerStatus": {
+        "properties": {
+          "connected": {
+            "type": "boolean",
+            "title": "Connected"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "endpoints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Endpoints"
+          },
+          "selected_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Account"
+          },
+          "sandbox": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "accounts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Accounts"
+          },
+          "active": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Active"
+          },
+          "snapshots": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Snapshots"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "connected",
+          "session_id",
+          "error",
+          "endpoints"
+        ],
+        "title": "BrokerStatus"
+      },
+      "Cancel": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "Cancel"
+      },
+      "Candle": {
+        "properties": {
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "interval": {
+            "type": "string",
+            "title": "Interval"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End"
+          },
+          "open": {
+            "type": "string",
+            "title": "Open"
+          },
+          "high": {
+            "type": "string",
+            "title": "High"
+          },
+          "low": {
+            "type": "string",
+            "title": "Low"
+          },
+          "close": {
+            "type": "string",
+            "title": "Close"
+          },
+          "volume_units": {
+            "type": "integer",
+            "title": "Volume Units"
+          },
+          "closed": {
+            "type": "boolean",
+            "title": "Closed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instrument_id",
+          "interval",
+          "start",
+          "end",
+          "open",
+          "high",
+          "low",
+          "close",
+          "volume_units",
+          "closed"
+        ],
+        "title": "Candle"
+      },
+      "Capabilities": {
+        "properties": {
+          "operations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Operations",
+            "default": [
+              "get_instrument"
+            ]
+          },
+          "intervals": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Intervals",
+            "default": []
+          },
+          "order_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Order Types",
+            "default": []
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/Kind"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Subscriptions",
+            "default": []
+          },
+          "sides": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Sides",
+            "default": []
+          },
+          "stop_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Stop Types",
+            "default": []
+          },
+          "stop_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Stop Terms",
+            "default": []
+          },
+          "native_replace": {
+            "type": "boolean",
+            "title": "Native Replace",
+            "default": false
+          },
+          "stop_client_lookup": {
+            "type": "boolean",
+            "title": "Stop Client Lookup",
+            "default": false
+          },
+          "observation": {
+            "type": "string",
+            "title": "Observation",
+            "default": "poll"
+          },
+          "client_lookup": {
+            "type": "boolean",
+            "title": "Client Lookup",
+            "default": false
+          },
+          "history_intervals": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "History Intervals",
+            "default": []
+          },
+          "stream_intervals": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true,
+            "title": "Stream Intervals",
+            "default": []
+          },
+          "close_confirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Confirmation"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": ""
+          },
+          "max_streams": {
+            "type": "integer",
+            "title": "Max Streams",
+            "default": 0
+          },
+          "heartbeat_seconds": {
+            "type": "integer",
+            "title": "Heartbeat Seconds",
+            "default": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size",
+            "default": 1000
+          },
+          "page_budget": {
+            "type": "integer",
+            "title": "Page Budget",
+            "default": 16
+          }
+        },
+        "type": "object",
+        "title": "Capabilities"
+      },
+      "Change": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "unit",
+          "previous",
+          "new"
+        ],
+        "title": "Change"
+      },
+      "Command": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "Command"
+      },
+      "Configure": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Parameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "parameters"
+        ],
+        "title": "Configure"
+      },
+      "Connect": {
+        "properties": {
+          "sandbox": {
+            "type": "boolean",
+            "title": "Sandbox"
+          },
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sandbox",
+          "token"
+        ],
+        "title": "Connect"
+      },
+      "Copy": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "source_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Version Id"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Instrument Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "source_version_id",
+          "account_id",
+          "instrument_id"
+        ],
+        "title": "Copy"
+      },
+      "Create": {
+        "properties": {
+          "executor": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "python"
+            ],
+            "title": "Executor",
+            "default": "standard"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "limit_buy",
+                  "single_order"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "default": "BUY"
+          },
+          "order_type": {
+            "type": "string",
+            "enum": [
+              "LIMIT",
+              "MARKET"
+            ],
+            "title": "Order Type",
+            "default": "LIMIT"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "instruction": {
+            "type": "string",
+            "title": "Instruction",
+            "default": ""
+          },
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm",
+            "default": ""
+          },
+          "script": {
+            "type": "string",
+            "title": "Script",
+            "default": ""
+          },
+          "parameter_schema": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "title": "Parameter Schema",
+            "default": []
+          },
+          "state_schema": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "propertyNames": {
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "State Schema",
+            "default": {}
+          },
+          "subscription_schema": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Subscription Schema",
+            "default": []
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Parameters"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "account_id",
+          "instrument_id"
+        ],
+        "title": "Create"
+      },
+      "Demand": {
+        "properties": {
+          "owner": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Owner"
+          },
+          "request_id": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Request Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Instrument Id"
+          },
+          "interval": {
+            "type": "string",
+            "title": "Interval",
+            "default": "1m"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Depth",
+            "default": 200
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Kind"
+            },
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "title": "Events",
+            "default": [
+              "CANDLE_CLOSED",
+              "CANDLE_OPENED",
+              "CANDLE_UPDATED",
+              "PRICE_UPDATED"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "owner",
+          "request_id",
+          "instrument_id"
+        ],
+        "title": "Demand"
+      },
+      "Deposit": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id",
+          "amount"
+        ],
+        "title": "Deposit"
+      },
+      "Diagnostics": {
+        "properties": {
+          "missed": {
+            "type": "boolean",
+            "title": "Missed"
+          },
+          "cursor": {
+            "type": "integer",
+            "title": "Cursor"
+          },
+          "oldest": {
+            "type": "integer",
+            "title": "Oldest"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/MarketEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missed",
+          "cursor",
+          "oldest",
+          "events"
+        ],
+        "title": "Diagnostics"
+      },
+      "Disconnect": {
+        "properties": {
+          "keep_orders": {
+            "type": "boolean",
+            "title": "Keep Orders",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Disconnect"
+      },
+      "Edit": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "executor": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "python"
+            ],
+            "title": "Executor"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "limit_buy",
+                  "single_order"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side"
+          },
+          "order_type": {
+            "type": "string",
+            "enum": [
+              "LIMIT",
+              "MARKET"
+            ],
+            "title": "Order Type"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "instruction": {
+            "type": "string",
+            "title": "Instruction"
+          },
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm"
+          },
+          "script": {
+            "type": "string",
+            "title": "Script"
+          },
+          "parameter_schema": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "title": "Parameter Schema"
+          },
+          "state_schema": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "propertyNames": {
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "State Schema"
+          },
+          "subscription_schema": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Subscription Schema"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "Edit"
+      },
+      "Event": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "actor": {
+            "type": "string",
+            "enum": [
+              "user",
+              "system"
+            ],
+            "title": "Actor"
+          },
+          "mandate_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Mandate Id"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version Id"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Status"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "operation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Operation Id"
+          },
+          "source_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Version Id"
+          },
+          "candidate_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Version Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operation",
+          "actor",
+          "mandate_id",
+          "version_id",
+          "before",
+          "after",
+          "result"
+        ],
+        "title": "Event"
+      },
+      "FromVersion": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "source_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Version Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "source_version_id"
+        ],
+        "title": "FromVersion"
+      },
+      "Gap": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result",
+            "default": "RECOVERING"
+          },
+          "ticks_restored": {
+            "type": "boolean",
+            "title": "Ticks Restored",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "reason"
+        ],
+        "title": "Gap"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Health": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "adapter": {
+            "type": "string",
+            "title": "Adapter"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "adapter"
+        ],
+        "title": "Health"
+      },
+      "History": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start"
+          },
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Types"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 50
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id",
+          "start",
+          "end"
+        ],
+        "title": "History"
+      },
+      "Instrument": {
+        "properties": {
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "ticker": {
+            "type": "string",
+            "title": "Ticker"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "lot_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lot Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instrument_id",
+          "ticker",
+          "name",
+          "currency",
+          "lot_size"
+        ],
+        "title": "Instrument"
+      },
+      "Kind": {
+        "type": "string",
+        "enum": [
+          "PRICE_UPDATED",
+          "CANDLE_OPENED",
+          "CANDLE_UPDATED",
+          "CANDLE_CLOSED",
+          "STOP_ORDER_UPDATED",
+          "BALANCE_UPDATED",
+          "ORDER_UPDATED",
+          "TRADE_EXECUTED",
+          "POSITION_UPDATED"
+        ],
+        "title": "Kind"
+      },
+      "Limits": {
+        "properties": {
+          "default": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Default",
+            "default": 200
+          },
+          "depth": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Depth",
+            "default": 5000
+          },
+          "total": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Total",
+            "default": 50000
+          },
+          "pending": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Pending",
+            "default": 8
+          },
+          "queue": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Queue",
+            "default": 1000
+          },
+          "diagnostics": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Diagnostics",
+            "default": 100
+          },
+          "series": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Series",
+            "default": 64
+          },
+          "consumers": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Consumers",
+            "default": 128
+          },
+          "ttl": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Ttl",
+            "default": 60
+          }
+        },
+        "type": "object",
+        "title": "Limits"
+      },
+      "Mandate": {
+        "properties": {
+          "executor": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "python"
+            ],
+            "title": "Executor",
+            "default": "standard"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "limit_buy",
+                  "single_order"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "default": "BUY"
+          },
+          "order_type": {
+            "type": "string",
+            "enum": [
+              "LIMIT",
+              "MARKET"
+            ],
+            "title": "Order Type",
+            "default": "LIMIT"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Description"
+          },
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "instruction": {
+            "type": "string",
+            "title": "Instruction",
+            "default": ""
+          },
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm",
+            "default": ""
+          },
+          "script": {
+            "type": "string",
+            "title": "Script",
+            "default": ""
+          },
+          "parameter_schema": {
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array",
+            "title": "Parameter Schema",
+            "default": []
+          },
+          "state_schema": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "propertyNames": {
+              "minLength": 1
+            },
+            "type": "object",
+            "title": "State Schema",
+            "default": {}
+          },
+          "subscription_schema": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Subscription Schema",
+            "default": []
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "broker_id": {
+            "type": "string",
+            "title": "Broker Id"
+          },
+          "ticker": {
+            "type": "string",
+            "title": "Ticker"
+          },
+          "sdk_version": {
+            "type": "string",
+            "title": "Sdk Version",
+            "default": "1"
+          },
+          "source_mandate_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Mandate Id"
+          },
+          "active_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Version Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "locked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked At"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision",
+            "default": 1
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/MandateVersion"
+            },
+            "type": "array",
+            "title": "Versions",
+            "default": []
+          },
+          "script_hash": {
+            "type": "string",
+            "title": "Script Hash",
+            "readOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "account_id",
+          "instrument_id",
+          "broker_id",
+          "ticker",
+          "script_hash"
+        ],
+        "title": "Mandate"
+      },
+      "MandateVersion": {
+        "properties": {
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "state": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "State",
+            "default": {}
+          },
+          "runtime_info": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Runtime Info",
+            "default": {}
+          },
+          "order_chain": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Order Chain"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "external_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "type": "string"
+              },
+              "uncertain": {
+                "type": "boolean"
+              },
+              "filled_lots": {
+                "type": "integer"
+              },
+              "remaining_lots": {
+                "type": "integer"
+              },
+              "checked_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "cancel_requested": {
+                "type": "boolean"
+              },
+              "trades": {
+                "items": {
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "title": "Execution",
+            "description": "Проверка и сверка собственной лимитной заявки"
+          },
+          "interrupted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted At"
+          },
+          "interrupted_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Status"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interruption_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interruption Reason"
+          },
+          "observing": {
+            "type": "boolean",
+            "title": "Observing",
+            "default": false
+          },
+          "can_start": {
+            "type": "boolean",
+            "title": "Can Start",
+            "default": false
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "snapshot_schema": {
+            "type": "integer",
+            "title": "Snapshot Schema",
+            "default": 1
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "mandate_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Mandate Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "parent_version_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version Id"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Parameters"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "default": "DRAFT"
+          },
+          "change_description": {
+            "type": "string",
+            "title": "Change Description",
+            "default": "Первоначальная конфигурация"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Reason"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array",
+            "title": "Changes",
+            "default": []
+          },
+          "issues": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Issues",
+            "default": {}
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mandate_id",
+          "version",
+          "parameters"
+        ],
+        "title": "MandateVersion"
+      },
+      "MarketEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Received At"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "$ref": "#/components/schemas/Candle"
+              }
+            ],
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "instrument_id",
+          "interval",
+          "occurred_at",
+          "received_at",
+          "sequence",
+          "revision",
+          "data"
+        ],
+        "title": "MarketEvent"
+      },
+      "MarketStatus": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "requested": {
+            "type": "integer",
+            "title": "Requested"
+          },
+          "loaded": {
+            "type": "integer",
+            "title": "Loaded"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_data": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Data"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "pending": {
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": "array",
+            "title": "Pending"
+          },
+          "corrections": {
+            "type": "integer",
+            "title": "Corrections"
+          },
+          "gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Gap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "streams": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Streams"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "requested",
+          "loaded",
+          "last_message",
+          "last_data",
+          "reason",
+          "pending",
+          "corrections",
+          "gap",
+          "streams"
+        ],
+        "title": "MarketStatus"
+      },
+      "Operation": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "EXECUTED",
+              "PARTIALLY_FILLED",
+              "CANCELLED",
+              "IN_PROGRESS",
+              "UNKNOWN"
+            ],
+            "title": "Status",
+            "default": "UNKNOWN"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quantity_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Done"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Reason"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "instrument_id",
+          "kind",
+          "name",
+          "payment",
+          "currency"
+        ],
+        "title": "Operation"
+      },
+      "Options": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capabilities",
+          "limits"
+        ],
+        "title": "Options"
+      },
+      "Overview": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Balance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "portfolio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Portfolio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Position"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positions"
+          },
+          "orders": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orders"
+          },
+          "stops": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stops"
+          },
+          "checked": {
+            "additionalProperties": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "type": "object",
+            "title": "Checked"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "title": "Overview"
+      },
+      "Page": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Operation"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "has_next": {
+            "type": "boolean",
+            "title": "Has Next"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "cursor",
+          "has_next"
+        ],
+        "title": "Page"
+      },
+      "Parameter": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "integer",
+              "decimal",
+              "percent",
+              "boolean",
+              "enum",
+              "datetime",
+              "string",
+              "interval",
+              "list"
+            ],
+            "title": "Type"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Maximum"
+          },
+          "options": {
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Options",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "type"
+        ],
+        "title": "Parameter"
+      },
+      "Portfolio": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/Position"
+            },
+            "type": "array",
+            "title": "Positions"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "currency",
+          "total",
+          "positions",
+          "at"
+        ],
+        "title": "Portfolio"
+      },
+      "Position": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "total_units": {
+            "type": "integer",
+            "title": "Total Units"
+          },
+          "reserved_units": {
+            "type": "integer",
+            "title": "Reserved Units"
+          },
+          "available_units": {
+            "type": "integer",
+            "title": "Available Units"
+          },
+          "available_lots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Lots"
+          },
+          "average_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Price"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          },
+          "blocked": {
+            "type": "boolean",
+            "title": "Blocked",
+            "default": false
+          },
+          "current_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Price"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "instrument_id",
+          "total_units",
+          "reserved_units",
+          "available_units"
+        ],
+        "title": "Position"
+      },
+      "Problem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "Problem"
+      },
+      "Quote": {
+        "properties": {
+          "instrument_id": {
+            "type": "string",
+            "title": "Instrument Id"
+          },
+          "price": {
+            "type": "string",
+            "title": "Price"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Received At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instrument_id",
+          "price",
+          "currency",
+          "occurred_at",
+          "received_at"
+        ],
+        "title": "Quote"
+      },
+      "Replace": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "source_version_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Version Id"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation"
+          },
+          "source_mandate_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Mandate Id"
+          },
+          "source_revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Source Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "source_version_id",
+          "source_mandate_id",
+          "source_revision"
+        ],
+        "title": "Replace"
+      },
+      "Scope": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "title": "Scope"
+      },
+      "Search": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Query"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "Search"
+      },
+      "SelectAccount": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "defer_reconciliation": {
+            "type": "boolean",
+            "title": "Defer Reconciliation",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id"
+        ],
+        "title": "SelectAccount"
+      },
+      "Selection": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Account Id"
+          },
+          "instrument_id": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Instrument Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id",
+          "instrument_id"
+        ],
+        "title": "Selection"
+      },
+      "Start": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Revision"
+          },
+          "confirmation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "Start"
+      },
+      "Status": {
+        "type": "string",
+        "enum": [
+          "DRAFT",
+          "READY",
+          "STARTING",
+          "RUNNING",
+          "CANCELLING",
+          "INTERRUPTED",
+          "CANCELLED",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "Status"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Version": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "build": {
+            "type": "string",
+            "title": "Build"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "build"
+        ],
+        "title": "Version"
+      },
+      "View": {
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "status": {
+            "$ref": "#/components/schemas/MarketStatus"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Candle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/Candle"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "status",
+          "price",
+          "current",
+          "history"
+        ],
+        "title": "View"
+      },
+      "apps__backend__mandates__Error": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Error"
+      },
+      "apps__backend__routes__Error": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "INSTRUMENT_NOT_FOUND",
+              "ADAPTER_UNAVAILABLE"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Error"
+      }
+    }
+  }
+}

@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from packages.domain.mandates import (
     Definition,
@@ -66,6 +66,20 @@ class Engine:
     def read(self, mid):
         with self.db.lock:
             m = self._get(mid).model_copy(deep=True)
+            if m.executor == "python":
+                for obj in self.sdk.objects(mid):
+                    row = obj.model_dump(mode="json", exclude={"context"})
+                    row["trades"] = [t.model_dump(mode="json") for t in self.sdk.executions(obj)]
+                    m.find(UUID(obj.context.version_id)).order_chain.append(row)
+                for v in m.versions:
+                    run = self.python.runs.get(v.id)
+                    if run:
+                        v.runtime_info.update(
+                            queue=len(run.queue),
+                            last_good=run.last_good.isoformat() if run.last_good else None,
+                            timers=run.clocks.snapshot(),
+                            sources=run.blocked or "READY",
+                        )
             for v in m.versions:
                 if v.status == Status.READY and not m.template_id:
                     v.can_start = m.key not in self.db.owners

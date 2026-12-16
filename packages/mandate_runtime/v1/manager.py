@@ -1,0 +1,304 @@
+from threading import Thread
+from time import monotonic
+from uuid import uuid4
+
+from packages.domain.mandates import Problem, Status
+from packages.mandate_engine import Engine
+
+from .channel import Channel, connect
+from .clock import Clocks
+from .contract import HANDLERS, definition, resolve
+from .run import STOP, Run, pending
+
+
+class Manager:
+    def __init__(self, engine, market):
+        self.engine = engine
+        self.market = market
+        self.runs = {}
+        self.preparing = set()
+        self.connect = connect
+        self.mono = monotonic
+        engine.python = self
+
+    def create(self, body, params, source=None):
+        e = self.engine
+        if hasattr(e, "adapter") and body.account_id != e.db.account:
+            raise Problem("INVALID_DEFINITION", "Выберите текущий счёт")
+        return Engine.create(e, definition(body), params, source)
+
+    def edit(self, mid, revision, patch):
+        e = self.engine
+        m = e._get(mid)
+        if m.key in self.preparing:
+            raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
+        body = definition(m.definition().model_copy(update=patch))
+        if body.executor != "python" or body.account_id != m.account_id and hasattr(e, "adapter"):
+            raise Problem("INVALID_DEFINITION", "Создайте копию")
+        Engine.edit(e, mid, revision, body.model_dump())
+        for v in m.versions:
+            v.runtime_info = {}
+            v.issues = {}
+            v.parameters = {
+                p.key: v.parameters.get(p.key, p.default)
+                for p in body.parameter_schema
+                if p.key in v.parameters or p.default is not None
+            }
+        return e.read(mid)
+
+    def configure(self, mid, vid, rev, params=None):
+        e = self.engine
+        m = e._get(mid)
+        e._guard(m, rev)
+        v = m.find(vid)
+        info = {}
+        if params is None:
+            values = m.checked(v.parameters, True)
+            try:
+                spec = resolve(m, values, e.sdk.get_capabilities())
+            except Problem:
+                raise
+            except Exception as exc:
+                raise Problem(
+                    "INVALID_PARAMETERS", "Проверьте параметры, подписки и расписания"
+                ) from exc
+            try:
+                Channel(m.script, spec["name"], uuid4(), 0, self.connect).close()
+            except Exception as exc:
+                raise Problem(
+                    "RUNTIME_UNAVAILABLE", "Изоляция недоступна или загрузка класса отклонена"
+                ) from exc
+            info = {"spec": spec, "confirmation": str(uuid4()), "revision": rev + 1}
+        Engine.configure(e, mid, vid, rev, params)
+        v.runtime_info = info
+        return e.read(mid)
+
+    def start(self, mid, vid, rev, confirmation, expected=None):
+        e = self.engine
+        db = e.db
+        with db.lock:
+            m = e._get(mid)
+            v = m.find(vid)
+            e._guard(m, rev)
+            if (
+                v.status != Status.READY
+                or not confirmation
+                or v.runtime_info.get("confirmation") != confirmation
+            ):
+                raise Problem("STALE_REVISION", "Повторите подтверждение запуска")
+            if m.key in self.preparing:
+                raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
+            src = e._source(m, expected)
+            if not src and db.occupied(m.key):
+                raise Problem("ACTIVE_MANDATE_CONFLICT", "Дождитесь сверки заявок")
+            old = self.runs.get(src[1].id) if src else None
+            if src and (not old or src[0] != m and hasattr(e, "adapter")):
+                raise Problem("ACTIVE_MANDATE_CONFLICT", "Сначала отмените прежнее поручение")
+            spec = resolve(m, v.parameters, e.sdk.get_capabilities())
+            if spec != v.runtime_info["spec"]:
+                raise Problem("STALE_REVISION", "Повторите проверку")
+            if old and pending(e, old.m):
+                raise Problem(
+                    "ACTIVE_MANDATE_CONFLICT", "Открытые заявки", {"objects": pending(e, old.m)}
+                )
+            links = {
+                "operation_id": uuid4(),
+                "source_version_id": old.v.id if old else None,
+                "candidate_version_id": vid,
+            }
+            e._record(m, v, "start", status=Status.STARTING, **links)
+            e._touch(m)
+            db.commit()
+            revision = m.revision
+            self.preparing.add(m.key)
+        run = None
+        locked = False
+        try:
+            run = Run(self, m, v, spec)
+            run.prepare()
+            same = old and old.m.id == mid
+            if old:
+                old.swapping = True
+                old.lock.acquire()
+                locked = True
+                old.collect()
+                # Events already consumed by the running instance are part of its snapshot.
+                run.collect()
+                run.queue = type(run.queue)(x for x in run.queue if x[-1] not in old.seen)
+                if not old.alive() or old.blocked or pending(e, old.m):
+                    raise Problem("ACTIVE_MANDATE_CONFLICT", "Изменились обязательства или данные")
+            if same:
+                changed = [x.key for x in m.compare(old.v.parameters, v.parameters)]
+                if (
+                    any(spec["parameters"][k].get("dependent") for k in changed)
+                    and "on_parameters_changed" not in spec["methods"]
+                ):
+                    raise Problem("INVALID_PARAMETERS", "Нужен обработчик переноса состояния")
+                state = run.invoke(
+                    "on_parameters_changed",
+                    {"old": old.v.parameters, "new": v.parameters, "changed": changed},
+                    state=old.v.state,
+                )
+            else:
+                state = run.invoke(
+                    "on_start", state={k: d["default"] for k, d in spec["state"].items()}
+                )
+            run.collect()
+            with db.lock:
+                e._guard(m, revision)
+                if (
+                    v.status != Status.STARTING
+                    or run.blocked
+                    or db.owners.get(m.key) != (expected[:2] if expected else None)
+                    or old
+                    and (not old.alive() or pending(e, old.m))
+                ):
+                    raise Problem("STALE_REVISION", "Изменился владелец, подписки или заявки")
+                at = e.sdk.clock()
+                run.clocks = Clocks(spec, at, self.mono(), old.clocks if same else None)
+                if same:
+                    permitted = {
+                        (d["event"], d.get("instrument", mid), d.get("interval"))
+                        for d in spec["subscriptions"]
+                    }
+
+                    def common(item):
+                        method, data, *_ = item
+                        return any(
+                            HANDLERS[k] == method
+                            and getattr(data, "instrument_id", m.instrument_id)
+                            == (m.instrument_id if iid == mid else iid)
+                            and getattr(data, "interval", None) == interval
+                            for k, iid, interval in permitted
+                        )
+
+                    buffered = [x for x in old.queue if common(x)]
+                    copied = {x[-1] for x in buffered}
+                    run.queue = type(run.queue)(
+                        buffered + [x for x in run.queue if x[-1] not in copied]
+                    )
+                if old:
+                    e._finish(
+                        old.m,
+                        old.v,
+                        Status.CANCELLED,
+                        "VERSION_REPLACED" if same else "MANDATE_REPLACED",
+                        at,
+                        **links,
+                    )
+                m.locked_at = m.locked_at or at
+                m.active_version_id = v.id
+                v.started_at = at
+                v.state = state
+                v.runtime_info.update(run=str(run.id), generation=run.generation, sequence=0)
+                v.runtime_info.pop("confirmation", None)
+                db.owners[m.key] = (mid, vid)
+                db.generations[m.key] = run.generation
+                e._record(m, v, "activate", status=Status.RUNNING, actor="system", **links)
+                e._touch(m)
+                db.commit()
+                self.runs[vid] = run
+                if old:
+                    self.runs.pop(old.v.id, None)
+                    old.dead = True
+        except Exception as exc:
+            if run:
+                run.close()
+            with db.lock:
+                m = e._get(mid)
+                v = m.find(vid)
+                if old:
+                    old.m = e._get(old.m.id)
+                    old.v = old.m.find(old.v.id)
+                if v.status == Status.STARTING:
+                    e._record(m, v, "prepare", status=Status.READY, result="failed", **links)
+                    e._touch(m)
+                    db.commit()
+            if isinstance(exc, Problem):
+                raise
+            raise Problem(
+                "RUNTIME_UNAVAILABLE", "Не удалось подготовить исполнителя или данные"
+            ) from exc
+        finally:
+            self.preparing.discard(m.key)
+            if locked:
+                old.swapping = False
+                old.lock.release()
+        if old:
+            old.callback("on_finish", {"reason": old.v.finish_reason})
+            old.close()
+        return e.read(mid)
+
+    def end(self, run, status, reason):
+        e = self.engine
+        with e.db.lock:
+            if self.runs.pop(run.v.id, None) is None:
+                return
+            run.dead = True
+            if status == Status.INTERRUPTED:
+                run.v.interrupted_at = e.sdk.clock()
+                run.v.interruption_reason = reason
+            e._finish(run.m, run.v, status, reason, e.sdk.clock())
+            if status == Status.INTERRUPTED:
+                run.v.message = "Данные недоступны. Во время разрыва локальный стоп не проверялся."
+            e.db.commit()
+        try:
+            if status == Status.COMPLETED:
+                run.callback("on_finish", {"reason": reason, "status": status})
+        finally:
+            run.close()
+
+    def cancel(self, mid, vid, revision):
+        e = self.engine
+        with e.db.lock:
+            m = e._get(mid)
+            v = m.find(vid)
+            e._guard(m, revision)
+            if v.status not in (
+                Status.RUNNING,
+                Status.CANCELLING,
+                Status.INTERRUPTED,
+                Status.FAILED,
+            ):
+                raise Problem("INVALID_TRANSITION", "Версия остановлена")
+            run = self.runs.pop(vid, None)
+            if run:
+                run.dead = True
+            if v.status == Status.RUNNING:
+                e._record(m, v, "cancel", status=Status.CANCELLING)
+            e._touch(m)
+            e.db.commit()
+        try:
+            result = e.sdk.cancel_mandate(mid)
+            with e.db.lock:
+                if not result.unsettled and v.status == Status.CANCELLING:
+                    e._finish(m, v, Status.CANCELLED, "USER_CANCELLED", e.sdk.clock())
+                    e.db.commit()
+        finally:
+            if run:
+                if run.lock.acquire(timeout=STOP):
+                    run.callback("on_cancel", {"reason": "USER_CANCELLED"})
+                    run.callback("on_finish", {"reason": "USER_CANCELLED", "status": v.status})
+                    run.lock.release()
+                run.close()
+        return e.read(mid)
+
+    def poll(self):
+        for m in tuple(self.engine.db.mandates.values()):
+            if m.executor == "python" and m.active_version_id:
+                v = m.find(m.active_version_id)
+                if v.status == Status.CANCELLING and not pending(self.engine, m):
+                    with self.engine.db.lock:
+                        if v.status == Status.CANCELLING:
+                            self.engine._finish(
+                                m, v, Status.CANCELLED, "USER_CANCELLED", self.engine.sdk.clock()
+                            )
+                            self.engine.db.commit()
+        for run in tuple(self.runs.values()):
+            if not run.lock.locked() and not run.swapping:
+                Thread(target=run.tick, daemon=True).start()
+
+    def shutdown(self):
+        for run in tuple(self.runs.values()):
+            run.close()
+        self.runs.clear()

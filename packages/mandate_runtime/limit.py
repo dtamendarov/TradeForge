@@ -5,22 +5,29 @@ from packages.domain.mandates import Definition, MandateState, Parameter, Proble
 TEMPLATE = "limit_buy"
 
 
-def definition(account, instrument):
+def definition(account, instrument, template=TEMPLATE, side="BUY", order_type="LIMIT"):
+    single = template == "single_order"
     return Definition(
-        template_id=TEMPLATE,
+        template_id=template,
+        side=side,
+        order_type=order_type,
         account_id=account,
         instrument_id=instrument,
-        name="Лимитная покупка",
-        description="Одна заявка на покупку акций за рубли.",
-        instruction="Выставить одну лимитную заявку после подтверждения.",
+        name="Разовая заявка" if single else "Лимитная покупка",
+        description=f"{side} · {order_type}"
+        if single
+        else "Одна заявка на покупку акций за рубли.",
+        instruction=f"Отправить {side} {order_type} после подтверждения."
+        if single
+        else "Выставить одну лимитную заявку после подтверждения.",
         algorithm="Проверить цену и лоты. Отправить один раз. Сверять до завершения.",
-        script="# Встроенный исполнитель limit_buy. Пользовательский код не запускается.",
+        script=f"# Встроенный исполнитель {template}. Пользовательский код не запускается.",
         parameter_schema=[
             Parameter(
                 key="price", name="Цена за акцию", type="decimal", unit="₽", minimum="0.000000001"
             ),
             Parameter(key="lots", name="Количество лотов", type="integer", unit="лотов", minimum=1),
-        ],
+        ][1 if order_type == "MARKET" else 0 :],
     )
 
 
@@ -37,7 +44,12 @@ class LimitRuntime:
     def stop(self, version_id):
         return False
 
-    def submit(self, session, client_id, parameters, units):
+    def submit(self, session, client_id, parameters, units, side="BUY", order_type="LIMIT"):
         return session.place_order(
-            client_id, "BUY", parameters["price"], parameters["lots"], expected_units=units
+            client_id,
+            side,
+            parameters.get("price"),
+            parameters["lots"],
+            expected_units=units,
+            order_type=order_type,
         )

@@ -1885,3 +1885,80 @@ input[type="checkbox"] {
   border-left: 3px solid var(--link);
   padding-left: 10px;
 }
+
+dialog:has(#history) {
+  width: min(1050px, 94vw);
+}
+#history {
+  margin-top: 14px;
+  overflow: auto;
+  max-height: 48dvh;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+#history:has(table) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+#history table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+}
+#history th, #history td {
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+#history th {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 13px;
+}
+#history td:nth-child(3) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 120px;
+  font-weight: 600;
+}
+#history :is(td, th):nth-last-child(-n+2) {
+  text-align: right;
+}
+#history tr:last-child td { border-bottom: 0; }
+#history tbody tr:hover { background: var(--hover); }
+#history small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#history td:nth-child(4) small {
+  max-width: 210px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.operation-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.operation-status::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.operation-status[data-status="EXECUTED"] { color: var(--success); }
+.operation-status[data-status="CANCELLED"] { color: var(--error); }
+.operation-status[data-status="PARTIALLY_FILLED"] { color: var(--warning); }
+.operation-status[data-status="IN_PROGRESS"] { color: var(--link); }

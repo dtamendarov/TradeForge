@@ -585,3 +585,26 @@ def test_market_view(page):
     expect(page.locator(".md-summary")).to_contain_text("3 / 3")
     click(page, "Отписаться")
     expect(page.locator(".md-summary")).to_have_count(0)
+
+
+@pytest.mark.parametrize("filename", ["observer", "accumulate"])
+def test_rt01_upload(page, filename):
+    click(page, "Новое поручение")
+    page.locator("dialog [name=executor]").select_option("python")
+    page.locator("dialog [name=instrument_id]").select_option("demo-equity-02")
+    page.locator("dialog [name=account_id]").select_option("demo-account-02")
+    name = "Класс " + str(uuid4())[:6]
+    page.locator("dialog [name=name]").fill(name)
+    page.locator("dialog [name=description]").fill("Контрольный пример")
+    page.locator("#fileBlock input").set_input_files(f"examples/{filename}.py")
+    expect(page.locator("dialog [name=script]")).not_to_have_value("")
+    page.locator("dialog form button.primary").click()
+    expect(page.locator(".identity")).to_contain_text(name)
+    click(page, "Проверить версию")
+    click(page, "Запустить")
+    expect(page.locator("dialog")).to_contain_text("проверка цены прекращается")
+    click(page, "Подтвердить запуск")
+    expect(page.locator(".headline")).to_contain_text("В работе", timeout=20000)
+    click(page, "Отменить исполнение")
+    click(page, "Подтвердить отмену")
+    expect(page.locator(".headline")).to_contain_text("Отменена")

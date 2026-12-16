@@ -38,6 +38,8 @@ class Kind(StrEnum):
     CANDLE_OPENED = "CANDLE_OPENED"
     CANDLE_UPDATED = "CANDLE_UPDATED"
     CANDLE_CLOSED = "CANDLE_CLOSED"
+    STOP_ORDER_UPDATED = "STOP_ORDER_UPDATED"
+    BALANCE_UPDATED = "BALANCE_UPDATED"
     ORDER_UPDATED = "ORDER_UPDATED"
     TRADE_EXECUTED = "TRADE_EXECUTED"
     POSITION_UPDATED = "POSITION_UPDATED"
@@ -57,6 +59,8 @@ class TradingInstrument(Instrument):
     price_step: Decimal | None
     can_buy: bool
     can_sell: bool
+    market_available: bool = True
+    limit_available: bool = True
 
 
 class Context(Snapshot):
@@ -73,6 +77,12 @@ class Capabilities(Snapshot):
     intervals: frozenset[str] = frozenset()
     order_types: frozenset[str] = frozenset()
     subscriptions: frozenset[Kind] = frozenset()
+    sides: frozenset[str] = frozenset()
+    stop_types: frozenset[str] = frozenset()
+    stop_terms: frozenset[str] = frozenset()
+    native_replace: bool = False
+    stop_client_lookup: bool = False
+    observation: str = "poll"
     client_lookup: bool = False
     history_intervals: frozenset[str] = frozenset()
     stream_intervals: frozenset[str] = frozenset()
@@ -147,6 +157,8 @@ class Balance(Snapshot):
     total: Decimal
     reserved: Decimal
     available: Decimal
+    at: Instant | None = None
+    complete: bool = True
 
 
 class Position(Snapshot):
@@ -155,12 +167,92 @@ class Position(Snapshot):
     total_units: int
     reserved_units: int
     available_units: int
+    available_lots: int | None = None
+    average_price: Decimal | None = None
+    ticker: str | None = None
+    blocked: bool = False
+    current_price: Decimal | None = None
+
+
+class Portfolio(Snapshot):
+    account_id: str
+    currency: str
+    total: Decimal | None
+    positions: tuple[Position, ...]
+    at: Instant
+
+
+class Account(Snapshot):
+    id: str
+    name: str
+    status: str
+
+
+class Operation(Snapshot):
+    status: Literal["EXECUTED", "PARTIALLY_FILLED", "CANCELLED", "IN_PROGRESS", "UNKNOWN"] = (
+        "UNKNOWN"
+    )
+    quantity: int | None = None
+    quantity_done: int | None = None
+    cancelled_at: Instant | None = None
+    cancel_reason: str | None = None
+    id: str
+    at: Instant
+    instrument_id: str
+    kind: str
+    name: str
+    payment: Decimal | None
+    currency: str
+
+
+class Page(Snapshot):
+    items: tuple[Operation, ...]
+    cursor: str | None
+    has_next: bool
+
+
+class StopStatus(StrEnum):
+    UNKNOWN = "UNKNOWN"
+    ACTIVE = "ACTIVE"
+    CANCEL_PENDING = "CANCEL_PENDING"
+    TRIGGERED = "TRIGGERED"
+    CANCELLED = "CANCELLED"
+    EXPIRED = "EXPIRED"
+    REJECTED = "REJECTED"
+
+
+class StopOrder(Snapshot):
+    stop_id: str
+    external_id: str | None = None
+    client_id: str
+    context: Context
+    side: Literal["SELL"] = "SELL"
+    stop_type: Literal["STOP_LOSS", "STOP_LIMIT"]
+    lots: PositiveInt
+    stop_price: Decimal
+    limit_price: Decimal | None = None
+    expiration: Literal["GTC", "GTD"] = "GTC"
+    expires_at: Instant | None = None
+    created_at: Instant
+    updated_at: Instant
+    status: StopStatus = StopStatus.UNKNOWN
+    child_external_id: str | None = None
+    reason: str | None = None
+
+    @property
+    def resolved(self):
+        return self.status in (StopStatus.CANCELLED, StopStatus.EXPIRED, StopStatus.REJECTED) or (
+            self.status == StopStatus.TRIGGERED and bool(self.child_external_id)
+        )
 
 
 class OrderPreview(Snapshot):
+    order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
+    quoted_at: Instant | None = None
+    estimated_price: Decimal | None = None
     side: Side
     currency: str
-    limit_price: Decimal
+    limit_price: Decimal | None
     lot_size: PositiveInt
     lots: PositiveInt
     units: PositiveInt
@@ -175,8 +267,15 @@ class Order(Snapshot):
     external_id: str | None = None
     context: Context | None
     side: Side
-    order_type: Literal["LIMIT"] = "LIMIT"
-    limit_price: Decimal
+    order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
+    replaces: str | None = None
+    parent_stop: str | None = None
+    lot_size: int = 1
+    average_price: Decimal | None = None
+    commission: Decimal | None = None
+    reserved_cash: Decimal = Decimal(0)
+    discrepancy: bool = False
+    limit_price: Decimal | None
     lots: PositiveInt
     filled_lots: int = 0
     status: Status
@@ -191,7 +290,7 @@ class Trade(Snapshot):
     units: PositiveInt
     price: Decimal
     amount: Decimal
-    commission: Decimal
+    commission: Decimal | None
     currency: str
     executed_at: Instant
 
@@ -210,7 +309,8 @@ class Event(Stream):
     received_at: Instant
     mandate_id: str | None = None
     version_id: str | None = None
-    data: Quote | Candle | Order | Trade | Position
+    data: Quote | Candle | Order | Trade | Position | StopOrder | Balance
+    revision: int = 0
 
 
 class Subscription(Stream):

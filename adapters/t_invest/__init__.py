@@ -10,12 +10,14 @@ from packages.domain.trading import (
     SECONDS,
     Balance,
     Capabilities,
+    Kind,
     Position,
     Quote,
     Status,
     TradingInstrument,
 )
 
+from .account import AccountMethods
 from .market import MarketFeed
 from .values import amount as amount
 from .values import decimal, instant
@@ -38,7 +40,7 @@ class Share(TradingInstrument):
     venue: str
 
 
-class TInvest:
+class TInvest(AccountMethods):
     adapter_id = "t_invest"
 
     @property
@@ -86,6 +88,17 @@ class TInvest:
             operations=frozenset(
                 {
                     "get_instrument",
+                    "list_trades",
+                    "get_accounts",
+                    "get_positions",
+                    "get_portfolio",
+                    "get_operations",
+                    "get_max_lots",
+                    "replace_order",
+                    "place_stop_order",
+                    "get_stop_order",
+                    "list_stop_orders",
+                    "cancel_stop_order",
                     "get_last_price",
                     "subscribe",
                     "unsubscribe",
@@ -99,9 +112,13 @@ class TInvest:
                     "list_orders",
                 }
             ),
-            order_types=frozenset({"LIMIT"}),
+            order_types=frozenset({"LIMIT", "MARKET"}),
+            sides=frozenset({"BUY", "SELL"}),
+            native_replace=True,
+            stop_types=frozenset({"STOP_LOSS", "STOP_LIMIT"}),
+            stop_terms=frozenset({"GTC", "GTD"}),
             client_lookup=True,
-            subscriptions=MARKET,
+            subscriptions=frozenset(Kind),
             intervals=frozenset(SECONDS),
             history_intervals=frozenset(SECONDS),
             stream_intervals=frozenset(SECONDS),
@@ -163,21 +180,24 @@ class TInvest:
             currency="RUB",
             lot_size=i.lot,
             price_step=decimal(i.min_price_increment),
-            can_sell=False,
+            can_sell=i.sell_available_flag and status.api_trade_available_flag,
+            market_available=status.market_order_available_flag,
+            limit_available=status.limit_order_available_flag,
             can_buy=i.buy_available_flag
             and i.api_trade_available_flag
-            and status.api_trade_available_flag
-            and status.limit_order_available_flag,
+            and status.api_trade_available_flag,
         )
 
     def get_candles(self, instrument_id, interval, start, end):
         return self.feed.history(instrument_id, interval, start, end)
 
     def subscribe(self, stream, receive):
-        self.feed.add(stream, receive)
+        if stream.kind in MARKET:
+            self.feed.add(stream, receive)
 
     def unsubscribe(self, stream):
-        self.feed.remove(stream)
+        if stream.kind in MARKET:
+            self.feed.remove(stream)
 
     def get_last_price(self, instrument_id):
         rows = self._rpc("GetLastPrices", instrument_id=[instrument_id]).last_prices
@@ -216,6 +236,7 @@ class TInvest:
             account_id=account_id,
             currency=currency,
             total=free + blocked,
+            at=datetime.now(UTC),
             reserved=blocked,
             available=free,
         )
@@ -231,7 +252,13 @@ class TInvest:
             instrument_id=instrument_id,
             total_units=available + blocked,
             reserved_units=blocked,
-            available_units=available,
+            blocked=bool(row and row.exchange_blocked),
+            available_units=0 if row and row.exchange_blocked else available,
+            available_lots=0
+            if row and row.exchange_blocked
+            else max(0, available) // self.feed.lots[instrument_id]
+            if instrument_id in self.feed.lots
+            else None,
         )
 
     def snapshot(self, account):
@@ -256,7 +283,7 @@ class TInvest:
 
     def estimate(self, ctx, side, price, count):
         self.check_account(ctx.account_id)
-        if side != "BUY" or count >= 2**63:
+        if side not in ("BUY", "SELL") or count >= 2**63:
             raise SDKError("INVALID_ORDER")
         row = self._rpc(
             "GetOrderPrice",
@@ -264,7 +291,7 @@ class TInvest:
             instrument_id=ctx.instrument_id,
             price=amount(price),
             quantity=count,
-            direction=1,
+            direction=1 if side == "BUY" else 2,
         )
         if row.HasField("executed_commission"):
             if row.executed_commission.currency.lower() != "rub":
@@ -274,7 +301,8 @@ class TInvest:
 
     def _update(self, order, row):
         if (
-            row.order_request_id
+            not order.parent_stop
+            and row.order_request_id
             and row.order_request_id != order.client_id
             or row.instrument_uid
             and row.instrument_uid != order.context.instrument_id
@@ -282,7 +310,8 @@ class TInvest:
             or not order.filled_lots <= row.lots_executed <= order.lots
             or order.external_id
             and row.order_id != order.external_id
-            or row.direction not in (0, 1)
+            or row.direction not in (0, 1 if order.side == "BUY" else 2)
+            or row.order_type not in (0, 1 if order.order_type == "LIMIT" else 2)
         ):
             raise SDKError("ORDER_STATE_UNKNOWN")
         state = STATES.get(row.execution_report_status, Status.UNKNOWN)
@@ -297,6 +326,13 @@ class TInvest:
         updated = order.model_copy(
             update={
                 "external_id": row.order_id or None,
+                "commission": decimal(row.executed_commission)
+                if row.HasField("executed_commission")
+                else order.commission,
+                "average_price": decimal(row.executed_order_price)
+                / (row.lots_executed if hasattr(row, "stages") else 1)
+                if row.lots_executed and row.HasField("executed_order_price")
+                else order.average_price,
                 "status": state,
                 "filled_lots": row.lots_executed,
                 "updated_at": datetime.now(UTC),
@@ -319,16 +355,22 @@ class TInvest:
                     "at": instant(stage.execution_time).isoformat(),
                     "commission": None,
                 }
+        count = sum(t["lots"] for t in trades.values())
+        if count and count == row.lots_executed:
+            updated = updated.model_copy(
+                update={
+                    "average_price": sum(Decimal(t["price"]) * t["lots"] for t in trades.values())
+                    / count
+                }
+            )
+        elif count > row.lots_executed:
+            updated = updated.model_copy(update={"discrepancy": True})
         self._orders[order.order_id] = updated
         return updated
 
     def place_order(self, order, preview):
         self.check_account(order.context.account_id)
-        if (
-            order.side != "BUY"
-            or order.order_type != "LIMIT"
-            or str(UUID(order.client_id)) != order.client_id
-        ):
+        if str(UUID(order.client_id)) != order.client_id:
             raise SDKError("INVALID_ORDER")
         self._orders[order.order_id] = order
         row = self._rpc(
@@ -337,9 +379,9 @@ class TInvest:
             instrument_id=order.context.instrument_id,
             order_id=order.client_id,
             quantity=order.lots,
-            price=amount(order.limit_price),
-            direction=1,
-            order_type=1,
+            direction=1 if order.side == "BUY" else 2,
+            order_type=1 if order.limit_price else 2,
+            **({"price": amount(order.limit_price)} if order.limit_price else {}),
         )
         return self._update(order, row)
 
@@ -383,6 +425,8 @@ class TInvest:
         return [
             {
                 "external_id": o.order_id,
+                "order_type": {1: "LIMIT", 2: "MARKET"}.get(o.order_type, "OTHER"),
+                "side": {1: "BUY", 2: "SELL"}.get(o.direction, ""),
                 "client_id": o.order_request_id,
                 "ticker": o.ticker,
                 "instrument_id": o.instrument_uid,

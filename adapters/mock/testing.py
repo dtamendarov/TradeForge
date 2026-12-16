@@ -75,3 +75,33 @@ class Scenario(MockAdapter):
         )
         self._scope[oid] = account, iid
         return oid
+
+    def activate_stop(self, external_id):
+        from packages.domain.trading import StopStatus
+
+        with self._lock:
+            s = self._stops[external_id]
+            if s.status != StopStatus.ACTIVE:
+                return s.child_external_id
+            child = str(uuid4())
+            ctx = s.context
+            self._orders[child] = Order(
+                order_id=child,
+                client_id=child,
+                external_id=child,
+                context=ctx,
+                side="SELL",
+                order_type="LIMIT" if s.limit_price else "MARKET",
+                limit_price=s.limit_price,
+                lots=s.lots,
+                lot_size=self.get_instrument(ctx.instrument_id).lot_size,
+                parent_stop=s.stop_id,
+                status=Status.NEW,
+                created_at=self._now,
+                updated_at=self._now,
+            )
+            self._scope[child] = (ctx.account_id, ctx.instrument_id)
+            self._stops[external_id] = s.model_copy(
+                update={"status": StopStatus.TRIGGERED, "child_external_id": child}
+            )
+            return child

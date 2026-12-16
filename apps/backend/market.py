@@ -153,6 +153,8 @@ class Series:
 
 
 class MarketService:
+    demand = Demand
+
     def __init__(self, sdk, clock=lambda: datetime.now(UTC), limits=None):
         self.sdk = sdk
         self.clock = clock

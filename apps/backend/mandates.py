@@ -50,6 +50,7 @@ class Copy(FromVersion):
 
 
 class Replace(FromVersion):
+    confirmation: str | None = None
     source_mandate_id: UUID
     source_revision: PositiveInt = Field(strict=True)
 
@@ -109,6 +110,10 @@ def register_mandates(app: FastAPI, broker: Broker):
     @router.post("", status_code=201)
     def create(request: Request, body: Create) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
+            if body.executor == "python":
+                return engine.python.create(
+                    Definition(**body.model_dump(exclude={"parameters"})), body.parameters
+                )
             if body.template_id and engine is broker.mock:
                 raise Problem("INVALID_DEFINITION", "Подключите брокера")
             return engine.create(
@@ -134,6 +139,14 @@ def register_mandates(app: FastAPI, broker: Broker):
     def edit(request: Request, mid: UUID, body: Edit) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
             try:
+                if engine._get(mid).executor == "python":
+                    return engine.python.edit(
+                        mid,
+                        body.revision,
+                        body.model_dump(exclude_unset=True, exclude={"revision"}),
+                    )
+                if body.executor == "python":
+                    raise Problem("INVALID_DEFINITION", "Создайте Python-поручение")
                 return engine.edit(
                     mid, body.revision, body.model_dump(exclude_unset=True, exclude={"revision"})
                 )
@@ -143,6 +156,16 @@ def register_mandates(app: FastAPI, broker: Broker):
     @router.post("/{mid}/copy", status_code=201)
     def copy(request: Request, mid: UUID, body: Copy) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
+            m = engine._get(mid)
+            if m.executor == "python":
+                engine._guard(m, body.revision)
+                return engine.python.create(
+                    m.definition().model_copy(
+                        update={"account_id": body.account_id, "instrument_id": body.instrument_id}
+                    ),
+                    m.find(body.source_version_id).parameters,
+                    mid,
+                )
             return engine.copy(
                 mid, body.source_version_id, body.revision, body.account_id, body.instrument_id
             )
@@ -172,16 +195,22 @@ def register_mandates(app: FastAPI, broker: Broker):
     @router.patch(path)
     def configure(request: Request, mid: UUID, vid: UUID, body: Configure) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
-            return engine.configure(mid, vid, body.revision, body.parameters)
+            return (engine.python if engine._get(mid).executor == "python" else engine).configure(
+                mid, vid, body.revision, body.parameters
+            )
 
     @router.post(path + "/validate")
     def validate(request: Request, mid: UUID, vid: UUID, body: Command) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
-            return engine.configure(mid, vid, body.revision)
+            return (engine.python if engine._get(mid).executor == "python" else engine).configure(
+                mid, vid, body.revision
+            )
 
     @router.post(path + "/start")
     def start(request: Request, mid: UUID, vid: UUID, body: Start) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
+            if engine._get(mid).executor == "python":
+                return engine.python.start(mid, vid, body.revision, body.confirmation)
             if engine is not broker.mock:
                 return engine.start(mid, vid, body.revision, confirmation=body.confirmation)
             return engine.start(mid, vid, body.revision)
@@ -189,6 +218,16 @@ def register_mandates(app: FastAPI, broker: Broker):
     @router.post(path + "/replace")
     def replace(request: Request, mid: UUID, vid: UUID, body: Replace) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
+            if engine._get(mid).executor == "python":
+                return engine.python.start(
+                    mid,
+                    vid,
+                    body.revision,
+                    body.confirmation,
+                    (body.source_mandate_id, body.source_version_id, body.source_revision),
+                )
+            if engine._get(body.source_mandate_id).executor == "python":
+                raise Problem("INVALID_TRANSITION", "Сначала остановите Python-поручение")
             return engine.start(
                 mid,
                 vid,
@@ -212,6 +251,11 @@ def register_mandates(app: FastAPI, broker: Broker):
     )
     def cancel(request: Request, mid: UUID, vid: UUID, body: Cancel, response: Response) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
+            if engine._get(mid).executor == "python":
+                card = engine.python.cancel(mid, vid, body.revision)
+                if card.find(vid).status == Status.CANCELLING:
+                    response.status_code = 202
+                return card
             card = (
                 engine.cancel(mid, vid, body.revision)
                 if engine is broker.mock
@@ -220,5 +264,17 @@ def register_mandates(app: FastAPI, broker: Broker):
             if card.find(vid).status == Status.CANCELLING:
                 response.status_code = 202
             return card
+
+    @router.get(path + "/diagnostics")
+    def diagnostics(request: Request, mid: UUID, vid: UUID, after: int = 0):
+        with broker.scope(session_id(request), allow_mock=True) as engine:
+            v = engine.read(mid).find(vid)
+            rows = engine.events(mid, vid)[max(0, after) : max(0, after) + 100]
+            return {
+                "runtime": v.runtime_info,
+                "state": v.state,
+                "events": rows,
+                "cursor": max(0, after) + len(rows),
+            }
 
     app.include_router(router)

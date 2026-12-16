@@ -383,6 +383,8 @@ def test_snapshot_and_older_parent(api):
 
 
 def test_sdk_22_engine_switch_and_stop():
+    from uuid import uuid4
+
     from adapters.mock.testing import Scenario
     from packages.domain import SDKError
 
@@ -391,7 +393,7 @@ def test_sdk_22_engine_switch_and_stop():
     sdk = api.app.state.engine.sdk
     m = running(api)
     old = sdk.for_mandate(m["id"])
-    initial = old.place_order("a", "BUY", 310, 2)
+    initial = old.place_order(str(uuid4()), "BUY", 310, 2)
     m = command(api, clone(api, m), "validate")
     m = command(api, m, "replace", **owner(m))
     current = sdk.for_mandate(m["id"])
@@ -401,7 +403,7 @@ def test_sdk_22_engine_switch_and_stop():
     assert revoked.value.code == "EXECUTION_CONTEXT_REVOKED"
     broker.fill(initial.order_id, 1, 309)
     assert len(current.list_trades(version_id=old.context.version_id)) == 1
-    second = current.place_order("b", "BUY", 310, 1)
+    second = current.place_order(str(uuid4()), "BUY", 310, 1)
     broker.delay_cancel()
     m = command(api, m, "cancel", expected=202)
     assert m["versions"][-1]["status"] == "CANCELLING"
@@ -413,4 +415,6 @@ def test_sdk_22_engine_switch_and_stop():
     assert m["active_version_id"] is None
     assert broker.calls["place_order"] == broker.calls["cancel_order"] == 2
     assert current.get_balance("RUB").reserved == 0
-    assert not any("order" in path for path in api.get("/openapi.json").json()["paths"])
+    for path, methods in api.get("/openapi.json").json()["paths"].items():
+        if "order" in path:
+            assert set(methods) == ({"post"} if path.endswith("/reconcile") else {"get"})

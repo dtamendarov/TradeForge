@@ -94,7 +94,23 @@ class EventHub:
                 return
             keys.add(("candle", payload.start))
         if isinstance(payload, Trade):
-            keys.add(("execution", payload.execution_id))
+            keys.add(("execution", payload.order_id, payload.execution_id))
+        if self.sdk.store and event.kind in (Kind.TRADE_EXECUTED, Kind.ORDER_UPDATED):
+            order = self.sdk._orders.get(payload.order_id)
+            if (
+                order
+                and order.context
+                and (event.mandate_id, event.version_id)
+                == (order.context.mandate_id, order.context.version_id)
+            ):
+                if isinstance(payload, Trade):
+                    self.sdk._trades.setdefault((payload.order_id, payload.execution_id), payload)
+                    self.sdk._save(order)
+                elif payload.context == order.context and payload.filled_lots >= order.filled_lots:
+                    self.sdk._save(payload)
+        if not event.revision:
+            self.sdk._revision += 1
+            event = event.model_copy(update={"revision": self.sdk._revision})
         if (
             getattr(payload, "account_id", stream.account_id) != stream.account_id
             or getattr(payload, "instrument_id", stream.instrument_id) != stream.instrument_id
@@ -116,6 +132,8 @@ class EventHub:
                 )
                 continue
             if not self.sdk._active(ctx) or keys & seen:
+                continue
+            if event.kind == Kind.STOP_ORDER_UPDATED and payload.context != ctx:
                 continue
             if event.kind in (Kind.ORDER_UPDATED, Kind.TRADE_EXECUTED):
                 owned = self.sdk._orders.get(payload.order_id)

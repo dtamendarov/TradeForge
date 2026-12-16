@@ -71,6 +71,7 @@ function equal(p, a, b) {
   return decimal(p) || p.type === "integer" ? canonical(a) === canonical(b) : a === b;
 }
 function parse(p, x) {
+  if (x === "" && p.type === "string") return "";
   if (x === "" || x == null) return undefined;
   if (decimal(p)) return normalized(x);
   if (p.type === "integer" && /^-?\d+$/.test(x) && Number.isSafeInteger(Number(x))) return Number(x);

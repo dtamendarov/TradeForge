@@ -16,6 +16,7 @@ from packages.domain import SDKError
 from packages.domain.mandates import Model, Text
 from packages.mandate_engine.authority import EngineAuthority
 from packages.mandate_engine.limit import LimitEngine
+from packages.mandate_runtime.v1.manager import Manager
 from packages.trading_sdk import TradingSDK
 
 
@@ -79,6 +80,9 @@ class Broker:
     def __init__(self, mock, factory, endpoints, database):
         self.mock = mock
         self.market = MarketService(mock.sdk)
+        if not database.error:
+            mock.sdk.restore()
+        Manager(mock, self.market)
         self.factory = factory
         self.endpoints = endpoints
         self.database = database
@@ -96,6 +100,15 @@ class Broker:
                 "filled_lots": order.filled_lots,
             }
             for mid, (_, order) in self.live.pending.items()
+        ] + [
+            {
+                "ticker": self.live.db.mandates[UUID(x.context.mandate_id)].ticker,
+                "account_id": x.context.account_id,
+                "status": x.status.value,
+                "lots": x.lots,
+                "filled_lots": getattr(x, "filled_lots", 0),
+            }
+            for x in self.live.unsettled()
         ]
 
     @staticmethod
@@ -141,6 +154,7 @@ class Broker:
             with self.database.transaction():
                 store.load(account)
         e = LimitEngine(TradingSDK(a, EngineAuthority(store)), a, store)
+        e.sdk.restore()
         e.restore()
         return e
 
@@ -167,16 +181,24 @@ class Broker:
             except Exception:
                 a.close()
                 raise
+            if self.mock.python.runs or self.mock.python.preparing:
+                a.close()
+                self.live = None
+                raise SDKError("ACTIVE_ACCOUNT")
+            self.mock.python.shutdown()
             self.market.close()
             self.market = MarketService(self.live.sdk)
+            Manager(self.live, self.market)
             self.sid = str(uuid4())
             self.error = None
             return self.status()
 
     def close(self, reason="DISCONNECT"):
         with self.lock:
+            (self.live or self.mock).python.shutdown()
             self.market.close()
             self.market = MarketService(self.mock.sdk)
+            Manager(self.mock, self.market)
             if not self.live:
                 return
             e = self.live
@@ -254,9 +276,12 @@ class Broker:
             raise SDKError("ACCOUNT_UNAVAILABLE")
         a.check_account(account)
         if account != engine.db.account:
-            if engine.pending:
+            if engine.pending or engine.unsettled() or engine.python.runs:
                 raise SDKError("ACTIVE_ACCOUNT")
             self.live = engine = self.engine(a, engine.db.profile, account)
+            self.market.close()
+            self.market = MarketService(engine.sdk)
+            Manager(engine, self.market)
         for mid, (session, order) in tuple(engine.pending.items()):
             if session is None and not defer:
                 engine.reconcile(mid, UUID(order.context.version_id))
@@ -376,6 +401,9 @@ def register_broker(app, broker):
             share = e.sdk.get_instrument(body.instrument_id)
             return {
                 "share": share,
+                "available_units": e.adapter.get_position(
+                    body.account_id, body.instrument_id
+                ).available_units,
                 "quote": e.adapter.get_last_price(body.instrument_id),
                 "available": str(e.adapter.get_balance(body.account_id, "RUB").available),
             }

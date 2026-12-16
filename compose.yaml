@@ -4,6 +4,22 @@ x-app: &app
     dockerfile: infrastructure/Dockerfile
 
 services:
+  runner:
+    build:
+      context: .
+      dockerfile: infrastructure/worker.Dockerfile
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 1152m
+    cpus: ${TF_RUNNER_CPUS:-2}
+    pids_limit: 10
+    environment:
+      TF_WORKERS: ${TF_WORKERS:-4}
+      TF_WORKER_MB: ${TF_WORKER_MB:-256}
+    volumes:
+      - ipc:/ipc
   backend:
     <<: *app
     environment:
@@ -11,6 +27,13 @@ services:
       TRADEFORGE_KEY: /keys/installation.key
       BROKER_ADAPTER: ${BROKER_ADAPTER-mock}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TF_HANDLER_SECONDS: ${TF_HANDLER_SECONDS:-15}
+      TF_PREP_SECONDS: ${TF_PREP_SECONDS:-60}
+      TF_STOP_SECONDS: ${TF_STOP_SECONDS:-2}
+      TF_RUN_QUEUE: ${TF_RUN_QUEUE:-1000}
+      TF_CODE_BYTES: ${TF_CODE_BYTES:-262144}
+      TF_STATE_BYTES: ${TF_STATE_BYTES:-262144}
+      TF_MIN_TIMER: ${TF_MIN_TIMER:-1}
       TF_MD_DEFAULT: ${TF_MD_DEFAULT:-200}
       TF_MD_DEPTH: ${TF_MD_DEPTH:-5000}
       TF_MD_TOTAL: ${TF_MD_TOTAL:-50000}
@@ -22,6 +45,7 @@ services:
       TF_MD_TTL: ${TF_MD_TTL:-60}
       BUILD_ID: ${BUILD_ID:-local}
     volumes:
+      - ipc:/ipc:ro
       - records:/data
       - installation:/keys
     command: ["sh", "-c", 'exec uvicorn apps.backend.main:create_app --factory --host 0.0.0.0 --port 8000 --log-level "$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
@@ -45,5 +69,6 @@ services:
       - "127.0.0.1:8501:8501"
 
 volumes:
+  ipc:
   records:
   installation:

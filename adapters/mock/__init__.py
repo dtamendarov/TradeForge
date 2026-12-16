@@ -11,15 +11,20 @@ from packages.domain.trading import (
     FINAL,
     MARKET,
     SECONDS,
+    Account,
     Balance,
     Candle,
     Capabilities,
     Event,
     Kind,
     MarketPacket,
+    Operation,
+    Page,
+    Portfolio,
     Position,
     Quote,
     Status,
+    StopStatus,
     Stream,
     Trade,
     TradingInstrument,
@@ -34,9 +39,34 @@ ACCOUNTS = ("demo-account-01", "demo-account-02")
 START = datetime(2026, 12, 12, 10, tzinfo=UTC)
 HOUR = timedelta(hours=1)
 ZERO = Decimal(0)
-DATA = frozenset({"get_instrument", "get_last_price", "get_candles", "get_balance", "get_position"})
+DATA = frozenset(
+    {
+        "get_instrument",
+        "get_last_price",
+        "get_candles",
+        "get_balance",
+        "get_position",
+        "get_accounts",
+        "get_positions",
+        "get_portfolio",
+        "get_max_lots",
+        "get_operations",
+    }
+)
 TRADING = frozenset(
-    {"preview_order", "place_order", "get_order", "cancel_order", "list_orders", "list_trades"}
+    {
+        "replace_order",
+        "place_stop_order",
+        "get_stop_order",
+        "list_stop_orders",
+        "cancel_stop_order",
+        "preview_order",
+        "place_order",
+        "get_order",
+        "cancel_order",
+        "list_orders",
+        "list_trades",
+    }
 )
 
 
@@ -103,6 +133,7 @@ class MockAdapter(BrokerAdapter):
             }
         self._cash = dict.fromkeys(ACCOUNTS, Decimal(20000))
         self._units = Counter()
+        self._stops = {}
         self._orders = {}
         self._scope = {}
         self._client_ids = {}
@@ -131,8 +162,13 @@ class MockAdapter(BrokerAdapter):
             stream_intervals=frozenset(SECONDS),
             close_confirmation="history",
             source="synthetic",
+            observation="events",
             max_streams=128,
-            order_types=frozenset() if self._read_only else frozenset({"LIMIT"}),
+            order_types=frozenset() if self._read_only else frozenset({"LIMIT", "MARKET"}),
+            sides=frozenset() if self._read_only else frozenset({"BUY", "SELL"}),
+            native_replace=not self._read_only,
+            stop_types=frozenset() if self._read_only else frozenset({"STOP_LOSS", "STOP_LIMIT"}),
+            stop_terms=frozenset() if self._read_only else frozenset({"GTC", "GTD"}),
             subscriptions=frozenset(Kind) if not self._read_only else MARKET,
             client_lookup=not self._read_only and self._lookup,
         )
@@ -181,14 +217,19 @@ class MockAdapter(BrokerAdapter):
             for order, iid, units in self._open(account_id):
                 fee = self._fee if not order.filled_lots else ZERO
                 reserved += (
-                    order.limit_price * units + fee
+                    (order.limit_price or order.reserved_cash / (order.lots * order.lot_size))
+                    * units
+                    + fee
                     if order.side == "BUY"
-                    else max(ZERO, fee - order.limit_price * self._instruments[iid].lot_size)
+                    else max(
+                        ZERO, fee - (order.limit_price or ZERO) * self._instruments[iid].lot_size
+                    )
                 )
             return Balance(
                 account_id=account_id,
                 currency=currency,
                 total=total,
+                at=self._now,
                 reserved=reserved,
                 available=total - reserved,
             )
@@ -210,6 +251,8 @@ class MockAdapter(BrokerAdapter):
                 total_units=total,
                 reserved_units=reserved,
                 available_units=total - reserved,
+                available_lots=(total - reserved) // self._instruments[instrument_id].lot_size,
+                ticker=self._instruments[instrument_id].ticker,
             )
 
     def commission(self, context, side, cost):
@@ -317,7 +360,8 @@ class MockAdapter(BrokerAdapter):
                 not price.is_finite()
                 or price <= 0
                 or price % instrument.price_step
-                or (price > order.limit_price if buy else price < order.limit_price)
+                or order.limit_price is not None
+                and (price > order.limit_price if buy else price < order.limit_price)
             ):
                 raise SDKError("INVALID_ORDER")
             units = lots * instrument.lot_size
@@ -345,10 +389,20 @@ class MockAdapter(BrokerAdapter):
                 else Status.PARTIALLY_FILLED
             )
             result = order.model_copy(
-                update={"filled_lots": filled, "updated_at": self._now, "status": status}
+                update={
+                    "average_price": (
+                        (order.average_price or ZERO) * order.filled_lots + price * lots
+                    )
+                    / filled,
+                    "commission": (order.commission or ZERO) + fee,
+                    "filled_lots": filled,
+                    "updated_at": self._now,
+                    "status": status,
+                }
             )
             self._orders[order_id] = result
             position = self.get_position(account, iid)
+        self._emit(Kind.BALANCE_UPDATED, iid, self.get_balance(account, "RUB"), account)
         self._emit(Kind.TRADE_EXECUTED, iid, trade, account, order.context)
         self._order_event(result)
         self._emit(Kind.POSITION_UPDATED, iid, position, account)
@@ -400,3 +454,123 @@ class MockAdapter(BrokerAdapter):
                 version_id=ctx.version_id if ctx else None,
             )
             receive(event)
+
+    def get_accounts(self):
+        return tuple(Account(id=a, name=a, status="OPEN") for a in ACCOUNTS)
+
+    def get_positions(self, account):
+        return tuple(self.get_position(account, i) for i in self._instruments)
+
+    def get_portfolio(self, account):
+        positions = self.get_positions(account)
+        total = self.get_balance(account, "RUB").total + sum(
+            p.total_units * self.get_last_price(p.instrument_id).price for p in positions
+        )
+        return Portfolio(
+            account_id=account, currency="RUB", total=total, positions=positions, at=self._now
+        )
+
+    def get_max_lots(self, account, iid, side, price):
+        if side == "SELL":
+            return self.get_position(account, iid).available_lots
+        cost = (price or self.get_last_price(iid).price) * self.get_instrument(iid).lot_size
+        return max(0, int((self.get_balance(account, "RUB").available - self._fee) // cost))
+
+    def get_operations(self, account, start, end, iid, types, cursor, limit):
+        rows = []
+        for t in self.list_trades(account):
+            order = self._orders[t.order_id]
+            instrument = order.context.instrument_id
+            if (
+                start <= t.executed_at < end
+                and (not iid or iid == instrument)
+                and (not types or order.side in types)
+            ):
+                rows.append(
+                    Operation(
+                        id=t.execution_id,
+                        status="EXECUTED",
+                        quantity=t.units,
+                        quantity_done=t.units,
+                        at=t.executed_at,
+                        instrument_id=instrument,
+                        kind=order.side,
+                        name=order.side,
+                        payment=t.amount if order.side == "SELL" else -t.amount,
+                        currency=t.currency,
+                    )
+                )
+        if cursor and not cursor.isdecimal():
+            raise SDKError("INVALID_ORDER")
+        offset = int(cursor or 0)
+        more = offset + limit < len(rows)
+        return Page(
+            items=tuple(rows[offset : offset + limit]),
+            has_next=more,
+            cursor=str(offset + limit) if more else None,
+        )
+
+    def replace_order(self, old, new, preview):
+        with self._lock:
+            self.calls["replace_order"] += 1
+            previous = self._orders[old.order_id]
+            if previous.status != Status.NEW or previous.filled_lots:
+                raise SDKError("REPLACE_NOT_ALLOWED")
+            self._orders[old.order_id] = previous.model_copy(update={"status": Status.CANCELLED})
+            self._order_event(self._orders[old.order_id])
+            return self.place_order(new, preview)
+
+    def place_stop_order(self, stop):
+        with self._lock:
+            self.calls["place_stop_order"] += 1
+            value = stop.model_copy(
+                update={"external_id": str(uuid4()), "status": StopStatus.ACTIVE}
+            )
+            self._stops[value.external_id] = value
+            if self._lose_reply:
+                self._lose_reply = False
+                raise AdapterUnavailable
+            return value
+
+    def active_stops(self, account, since=None):
+        rows = []
+        for k, s in tuple(self._stops.items()):
+            if s.context.account_id != account:
+                continue
+            if s.expires_at and self._now >= s.expires_at and s.status == StopStatus.ACTIVE:
+                self._stops[k] = s = s.model_copy(update={"status": StopStatus.EXPIRED})
+            if since or not s.resolved:
+                rows.append(
+                    {
+                        "external_id": k,
+                        "instrument_id": s.context.instrument_id,
+                        "lots": s.lots,
+                        "status": s.status,
+                        "child_external_id": s.child_external_id,
+                        "stop_type": s.stop_type,
+                        "stop_price": str(s.stop_price),
+                    }
+                )
+        return rows
+
+    def cancel_stop_order(self, stop):
+        self.calls["cancel_stop_order"] += 1
+        value = self._stops[stop.external_id]
+        if value.status == StopStatus.ACTIVE:
+            self._stops[stop.external_id] = value.model_copy(
+                update={"status": StopStatus.CANCELLED}
+            )
+
+    def reconcile(self, order):
+        if order.parent_stop:
+            existing = next(
+                (
+                    x
+                    for x in self._orders.values()
+                    if x.external_id == order.external_id and x.context == order.context
+                ),
+                None,
+            )
+            if existing:
+                return existing
+        return self.get_order(order.context.account_id, order.client_id, "client")

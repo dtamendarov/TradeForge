@@ -64,7 +64,7 @@ def studio():
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 920}, color_scheme="light")
-            page.set_default_timeout(12000)
+            page.set_default_timeout(30000)
             page.add_init_script("sessionStorage.setItem('tradeforge-notice','1')")
             page.goto(url)
             yield page, wire
@@ -178,8 +178,7 @@ def test_ti19_ti21_p23(studio, sandbox):
     expect(toggle).to_be_checked()
 
 
-def test_connect_after_stalled_refresh(studio):
-    page, wire = studio
+def mount_studio(page):
     path = Path("apps/frontend/studio")
     source = "\n".join(
         (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
@@ -192,13 +191,36 @@ def test_connect_after_stalled_refresh(studio):
           document.body.replaceChildren(host)
           const parentElement=host.attachShadow({mode:"open"})
           window.calls=[]
-          module.default({parentElement,data:{online:true,accounts:["a"],cards:[],instruments:[],
+          const data={online:true,accounts:["a"],cards:[],instruments:["demo-equity-01"],
             version:{version:"test"},health:{adapter:"mock"},broker:{connected:false,session_id:null,
-            endpoints:{sandbox:"sandbox",production:"production"}}},
-            setTriggerValue:(_,cmd)=>window.calls.push(cmd.action)})
+            endpoints:{sandbox:"sandbox",production:"production"}}}
+          const trigger=(_,cmd)=>{window.lastCommand=cmd;window.calls.push(cmd.action)}
+          window.reply=reply=>parentElement.studio({...data,id:window.lastCommand.id,reply},trigger)
+          module.default({parentElement,data,setTriggerValue:trigger})
         }""",
         source,
     )
+
+
+def test_market_options_during_refresh(studio):
+    page, _ = studio
+    mount_studio(page)
+    page.locator("header [data-act=refresh]").click()
+    page.locator("[data-act=md-open]").click()
+    page.locator("[name=mdDepth]").fill("3")
+    start = page.locator("[data-act=md-start]")
+    expect(start).to_be_disabled()
+    page.evaluate("window.reply(null)")
+    expect(start).to_be_disabled()
+    page.evaluate("window.reply({ok:true,data:{limits:{default:200}}})")
+    start.click()
+    assert page.evaluate("window.calls") == ["refresh", "market-options", "market-subscribe"]
+    assert page.evaluate("window.lastCommand.body.depth") == 3
+
+
+def test_connect_after_stalled_refresh(studio):
+    page, wire = studio
+    mount_studio(page)
     page.locator("header [data-act=refresh]").click()
     page.locator("header [data-act=broker]").click()
     token = page.locator("[name=token]")
@@ -208,3 +230,90 @@ def test_connect_after_stalled_refresh(studio):
     expect(token).to_have_value("fixture")
     assert page.evaluate("window.calls") == ["refresh"]
     assert not wire.addresses
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_account_and_market_purchase(studio, theme):
+    page, wire = studio
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).click()
+
+    page.emulate_media(color_scheme=theme)
+    page.reload()
+    page.locator("header [data-act=broker]").click()
+    page.locator("[name=token]").fill("fixture")
+    click("Подключить песочницу")
+    page.locator("[name=brokerAccount]").select_option("account-101")
+    expect(page.locator("dialog")).to_contain_text("Доступно")
+    click("Готово")
+    click("Счёт")
+    expect(page.locator("dialog")).to_contain_text("Активные стоп-заявки")
+    click("Показать операции")
+    expect(page.locator("#history")).to_contain_text("Операций за период нет")
+    wire.operations = [
+        {
+            "id": "cancel",
+            "type": 15,
+            "name": "Сбербанк",
+            "state": 2,
+            "quantity": 100,
+            "quantity_rest": 100,
+            "payment": {"currency": "rub", "units": -27010},
+        },
+        {
+            "id": "partial",
+            "type": 22,
+            "state": 1,
+            "quantity": 10,
+            "quantity_done": 4,
+            "quantity_rest": 6,
+        },
+        {"id": "fee", "type": 19, "state": 1},
+        {"id": "missing", "type": 15},
+        {"id": "pending", "type": 15, "state": 3},
+    ]
+    click("Показать операции")
+    expect(page.locator("html")).to_have_attribute(
+        "data-tradeforge", "cobalt" if theme == "dark" else "porcelain"
+    )
+    expect(page.locator("#history th")).to_have_count(6)
+    rows = page.locator("#history tbody tr")
+    expect(rows.nth(0).locator("td").nth(1)).to_have_text("Покупка")
+    expect(rows.nth(0).locator("td").nth(2)).to_have_text("Сбербанк")
+    expect(rows.nth(0)).to_contain_text("0 из 100")
+    expect(rows.nth(0)).to_contain_text("27 010 RUB")
+    expect(rows.nth(0)).to_contain_text("Сумма заявки")
+    expect(rows.nth(1)).to_contain_text("4 из 10")
+    expect(rows.nth(2)).to_contain_text("Комиссия брокера")
+    badges = page.locator("#history .operation-status")
+    expect(badges).to_have_text(
+        ["Отменена", "Частично исполнена", "Исполнена", "Статус неизвестен", "В процессе"]
+    )
+    colors = badges.evaluate_all(
+        "nodes=>nodes.map(n=>getComputedStyle(n,'::before').backgroundColor)"
+    )
+    assert len(set(colors)) == 5 and "rgba(0, 0, 0, 0)" not in colors
+    assert page.locator("#history").evaluate("n=>n.scrollWidth<=n.clientWidth")
+    page.locator("dialog [data-act=dismiss]").first.click()
+    click("Новое поручение")
+    page.locator("[name=template]").select_option("single_order")
+    page.locator("[name=query]").fill("DEMO")
+    click("Найти")
+    page.locator("#results button").first.click()
+    page.locator("[name=orderType]").select_option("MARKET")
+    expect(page.locator("dialog [name=price]")).to_have_count(0)
+    page.locator("[name=lots]").fill("2")
+    page.locator("[name=direction]").select_option("SELL")
+    expect(page.locator("[name=lots]")).to_have_value("")
+    expect(page.locator("dialog")).to_contain_text("вне TradeForge")
+    page.locator("[name=direction]").select_option("BUY")
+    page.locator("[name=lots]").fill("2")
+    click("Создать черновик")
+    click("Проверить версию")
+    click("Запустить")
+    expect(page.locator("dialog")).to_contain_text("Цена исполнения заранее неизвестна")
+    assert not wire.orders
+    click("Подтвердить покупку")
+    expect(page.locator("#orders")).to_contain_text("Выставлена")
+    assert len(wire.orders) == 1

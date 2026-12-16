@@ -155,7 +155,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       m.interval,
     )}</label>
     <label>Глубина<input name="mdDepth" type="number" min="0" step="1" value="${esc(String(m.depth))}"></label>
-    ${btn("md-start", "Подписаться", "primary write")}</div>`
+    ${btn("md-start", "Подписаться", "primary write", m.loading ? "data-busy disabled" : "")}</div>`
     }
     <div id="mdData">${marketData()}</div></section>`;
   }
@@ -165,14 +165,27 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const items = s.broker?.connected
         ? []
         : s.settings.instruments.map((id, i) => [id, i ? "DEMO2" : "DEMO"]);
-      market = { items, share: items[0]?.[0], query: "", interval: "1m", depth: 200, events: [] };
+      market = {
+        loading: true,
+        items,
+        share: items[0]?.[0],
+        query: "",
+        interval: "1m",
+        depth: 200,
+        events: [],
+      };
       const current = market;
       render();
       const options = await request("market-options");
-      if (current === market && options?.ok && market.depth === 200) {
+      if (current !== market) return;
+      market.loading = false;
+      if (options?.ok && !market.depthEdited) {
         market.depth = options.data.limits.default;
-        render();
+        const field = $('[name="mdDepth"]');
+        if (field) field.value = market.depth;
       }
+      $('[data-act="md-start"]')?.removeAttribute("data-busy");
+      lock();
       return;
     }
     const m = market;
@@ -398,7 +411,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       ? agentPage(s, chat)
       : `<aside class="nav">${tree(s)}</aside>
   <main>
-   <div class="row tabbar"><div class="tabs" id="tabs">${btn("md-open", "Рыночные данные", market ? "tab on" : "tab")}${tabs(s)}</div><i></i>${btn("side", icon("panel") + "Открыть чат", "box show-chat")}</div>
+   <div class="row tabbar"><div class="tabs" id="tabs">${s.broker?.connected ? btn("overview", "Счёт", "tab write") : ""}${btn("md-open", "Рыночные данные", market ? "tab on" : "tab")}${tabs(s)}</div><i></i>${btn("side", icon("panel") + "Открыть чат", "box show-chat")}</div>
    ${
      market
        ? marketPanel()
@@ -515,7 +528,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const { m, v } = c;
     const r = await request(action, { revision: m.revision, ...extra }, m, v);
     if (r?.data.code === "ACTIVE_MANDATE_CONFLICT") {
-      const owner = s.cards.find((x) => x.id === r.data.details.mandate_id);
+      const owner = s.cards.find((x) => x.id === r.data.details?.mandate_id);
       if (owner && active(owner)?.id === r.data.details.version_id) return replace(c, owner);
     }
     if (fail(r, c)) return;
@@ -527,6 +540,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     }
     showCard(updated, action === "versions" ? updated.versions.at(-1).id : v.id);
   }
+  function runtimeSummary(m, v) {
+    const spec = v.runtime_info?.spec || {};
+    return `<p>${esc(s.broker?.connected ? environment(s.broker) : "Mock")} · ${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
+    <p>${esc(m.description)}</p><p>${m.parameter_schema.map((p) => esc(p.name + " · " + show(p, v.parameters[p.key]))).join("<br>")}</p>
+    <p>Подписки и расписание</p><pre>${esc(JSON.stringify([...(spec.subscriptions || []), ...(spec.timers || []), ...(spec.schedules || [])], null, 2))}</pre>
+    <p>Алгоритм может многократно покупать и продавать, заменять и отменять заявки, выставлять и отменять брокерские стопы. Ошибка в коде может привести к убытку. Рекомендуется отдельный счёт.</p>
+    <p class="warning">Локальный стоп проверяет алгоритм. При остановке TradeForge проверка цены прекращается. Выставленные заявки могут остаться у брокера. Брокерский стоп действует по условиям брокера.</p>`;
+  }
   function replace(c, source) {
     const { m, v } = c,
       old = active(source);
@@ -536,23 +557,33 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       `<p>${esc(accountName(m.account_id))} · ${esc(m.ticker)}</p>
   <p>${esc(source.name)} · v${old.version} → ${esc(m.name)} · v${v.version}</p>
   ${m.id === source.id ? "" : "<p class='warning'>Прежнее поручение прекратит работу. Новый алгоритм получит собственное начальное состояние.</p>"}
+  ${m.executor === "python" ? runtimeSummary(m, v) + `<p>Прежние подписки и состояние</p><pre>${esc(JSON.stringify([old.runtime_info?.spec?.subscriptions, old.state], null, 2))}</pre><p>Обязательства</p>${ordersView(s, source)}` : ""}
   ${comparison(m, old, v)}<div class="row wrap">${btn("dismiss", "Оставить текущее", "box")}${btn("replace", `Заменить v${old.version} на v${v.version}`, "primary write")}</div>`,
       () => {
         modal.close();
         mutate(
           "replace",
-          { source_mandate_id: source.id, source_version_id: old.id, source_revision: source.revision },
+          {
+            confirmation: v.runtime_info?.confirmation,
+            source_mandate_id: source.id,
+            source_version_id: old.id,
+            source_revision: source.revision,
+          },
           c,
         );
       },
     );
   }
-  function form(action, c = context(s)) {
+  function form(action, c = context(s), instrument = null) {
     const { m, v } = c,
       copy = action === "copy",
       create = action === "create";
     const x = create
-      ? { ...s.settings.template, account_id: s.account, instrument_id: s.settings.instruments[0] }
+      ? {
+          ...s.settings.template,
+          account_id: s.account,
+          instrument_id: instrument || s.settings.instruments[0],
+        }
       : m;
     const label = create ? "Создать поручение" : copy ? "Создать копию" : "Сохранить определение";
     const fields = {
@@ -564,11 +595,25 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     };
     dialog(
       label,
-      `<form><div class="row wrap"><label>Счёт${choice("account_id", "Целевой счёт", accounts(s), x.account_id)}</label>
+      `<form>${
+        create
+          ? choice(
+              "executor",
+              "Исполнитель",
+              instrument
+                ? [["python", "Python-поручение"]]
+                : [
+                    ["standard", "Учебный пример"],
+                    ["python", "Python-поручение"],
+                  ],
+              instrument ? "python" : "standard",
+            )
+          : ""
+      }<div class="row wrap"><label>Счёт${choice("account_id", "Целевой счёт", accounts(s), x.account_id)}</label>
   <label>Инструмент${choice(
     "instrument_id",
     "Инструмент",
-    s.settings.instruments.map((id) => [id, id]),
+    (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id]),
     x.instrument_id,
   )}</label></div>
   ${
@@ -588,11 +633,44 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           )
           .join("")
   }
+  ${!copy ? `<label id="fileBlock" hidden>Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
   <div class="row">${btn("dismiss", "Отмена", "box")}<i></i><button class="primary write">${label}</button></div></form>`,
     );
+    if (!copy) {
+      const update = () => {
+        const python = create ? ask("[name=executor]").value === "python" : m.executor === "python";
+        ask("#fileBlock").hidden = !python;
+        if (create) {
+          ask("[name=script]").value = python ? "" : x.script;
+          if (python)
+            for (const key of ["name", "description", "algorithm", "instruction"])
+              ask("[name=" + key + "]").value = "";
+        }
+      };
+      if (create) ask("[name=executor]").onchange = update;
+      update();
+      ask("#fileBlock input").onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (file.size > 262144 || !file.name.endsWith(".py"))
+          return (ask(".error").textContent = "Выберите файл .py до 256 КиБ");
+        try {
+          ask("[name=script]").value = new TextDecoder("utf-8", { fatal: true }).decode(
+            await file.arrayBuffer(),
+          );
+        } catch {
+          ask(".error").textContent = "Используйте кодировку UTF-8";
+        }
+      };
+    }
     ask("form").onsubmit = async (e) => {
       e.preventDefault();
       const body = Object.fromEntries(new FormData(e.target));
+      if (body.executor === "python") {
+        body.parameters = {};
+        body.algorithm = body.algorithm || body.description;
+        body.instruction = body.instruction || body.description;
+      }
       const r = await request(
         action,
         create ? { ...s.settings.template, ...body } : { ...body, revision: m.revision },
@@ -1114,12 +1192,171 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     }
     if (!fail(r)) brokerPanel();
   }
+  async function accountOverview() {
+    const account_id = s.account,
+      sid = s.broker?.session_id;
+    if (!account_id) return brokerPanel();
+    const r = await request("account-summary", { account_id });
+    if (fail(r) || sid !== s.broker?.session_id || account_id !== s.account) return;
+    const d = r.data,
+      b = d.balance;
+    const list = (items, draw) =>
+      items?.length ? items.map(draw).join("") : items ? "Нет данных" : "Недоступно";
+    const section = (key, title, html) => `<h3>${title}</h3><div class="brokerCard">${html}
+    <small>Сверка · ${time(s, d.checked[key], true)}</small>
+    ${d.errors[key] ? `<p class="error">${esc(d.errors[key])}</p>` : ""}</div>`;
+    const order = (
+      x,
+    ) => `<p>${esc(x.ticker || x.instrument_id)} · ${esc(x.stop_type || x.order_type || "")} ${esc(x.side || "")} · ${x.lots} лот. · ${esc(orderStates[x.status] || x.status)}
+     ${x.stop_price ? " · активация " + esc(rub(x.stop_price)) : ""} ${x.limit_price ? " · лимит " + esc(rub(x.limit_price)) : ""}
+     ${x.stop_type ? " · " + (x.expires_at ? time(s, x.expires_at, true) : "До отмены") : ""}
+     <small>${x.mandate_id ? "Поручение " + esc(x.mandate_id.slice(0, 8)) : "Вне поручения"}</small></p>`;
+    let filter = null,
+      cursor = null;
+    const seen = new Set(),
+      cursors = new Set();
+    const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+    dialog(
+      "Счёт",
+      `<strong>${esc(accountName(account_id))} · ${environment(s.broker)}</strong>
+    ${section("balance", "Средства", b ? `Всего ${esc(rub(b.total))} · Доступно ${esc(rub(b.available))} · Заблокировано ${esc(rub(b.reserved))}` : "Недоступно")}
+    ${section("portfolio", "Портфель", esc(rub(d.portfolio?.total)))}
+    ${section(
+      "positions",
+      "Позиции",
+      list(d.positions, (p) => {
+        const h = d.portfolio?.positions.find((x) => x.instrument_id === p.instrument_id);
+        return `<p>${esc(h?.ticker || p.instrument_id)} · ${p.total_units} шт. · доступно ${p.available_units} · заблокировано ${p.reserved_units} · средняя ${esc(rub(h?.average_price))}</p>`;
+      }),
+    )}
+    ${section("orders", "Активные заявки", list(d.orders, order))}
+    ${section("stops", "Активные стоп-заявки", list(d.stops, order))}
+    ${btn("reload", "Обновить счёт", "box write")}
+    <h3>История операций</h3>
+    <div class="row wrap"><label>С (UTC)<input type="date" name="from" value="${day(7)}"></label><label>По (UTC)<input type="date" name="until" value="${day(0)}"></label></div>
+    <label>Инструмент<input name="instrument" placeholder="UID акции или пусто для всех"></label>
+    ${choice(
+      "operation",
+      "Тип операции",
+      [
+        ["", "Все операции"],
+        ["BUY", "Покупки"],
+        ["SELL", "Продажи"],
+      ],
+      "",
+    )}
+    ${btn("history", "Показать операции", "primary write")}<div id="history"></div><div id="next"></div>`,
+      async (act) => {
+        if (act === "reload") return accountOverview();
+        if (act === "history") {
+          const start = ask("[name=from]").value,
+            end = ask("[name=until]").value,
+            type = ask("[name=operation]").value;
+          if (!start || !end || start > end) {
+            ask(".error").textContent = "Проверьте период";
+            return;
+          }
+          filter = {
+            account_id,
+            start: start + "T00:00:00Z",
+            end: new Date(Math.min(Date.now(), Date.parse(end + "T00:00:00Z") + 86400000)).toISOString(),
+            instrument_id: ask("[name=instrument]").value.trim() || null,
+            types: type ? [type] : [],
+          };
+          cursor = null;
+          seen.clear();
+          cursors.clear();
+          ask("#history").replaceChildren();
+        }
+        const target = ask("#history");
+        const reply = await request("account-operations", { ...filter, cursor });
+        if (!target.isConnected || !modal.open || fail(reply)) return;
+        ask(".error").textContent = "";
+        for (const x of reply.data.items) {
+          if (seen.has(x.id)) continue;
+          seen.add(x.id);
+          if (!target.querySelector("table")) {
+            target.innerHTML = `<table aria-label="История операций">
+              <thead><tr><th scope="col">Дата и время · ${s.tz === "UTC" ? "UTC" : "МСК"}</th>
+              <th scope="col">Операция</th><th scope="col">Наименование</th>
+              <th scope="col">Статус</th><th scope="col">Исполнено, шт.</th>
+              <th scope="col">Сумма</th></tr></thead><tbody></tbody></table>`;
+          }
+          const row = target.querySelector("tbody").insertRow();
+          const kind = {
+            BUY: "Покупка",
+            SELL: "Продажа",
+            BROKER_FEE: "Комиссия брокера",
+            DEPOSIT: "Пополнение",
+            WITHDRAWAL: "Вывод",
+          }[x.kind];
+          const status =
+            {
+              EXECUTED: "Исполнена",
+              PARTIALLY_FILLED: "Частично исполнена",
+              CANCELLED: "Отменена",
+              IN_PROGRESS: "В процессе",
+            }[x.status] || "Статус неизвестен";
+          const cell = (value) => {
+            const td = row.insertCell();
+            td.textContent = value;
+            return td;
+          };
+          const note = (td, value) => {
+            const small = document.createElement("small");
+            small.textContent = value;
+            td.append(small);
+          };
+          const [date, clock] = time(s, x.at, true).split(", ");
+          const stamp = cell(date);
+          if (clock) note(stamp, clock);
+          cell(kind || "Прочее");
+          cell(x.name || "—");
+          const state = cell("");
+          const badge = document.createElement("span");
+          badge.className = "operation-status";
+          badge.dataset.status = x.status;
+          badge.textContent = status;
+          state.append(badge);
+          if (x.cancelled_at) note(state, "Отмена · " + time(s, x.cancelled_at, true));
+          if (x.cancel_reason) note(state, x.cancel_reason);
+          cell(x.quantity == null ? "—" : (x.quantity_done ?? "—") + " из " + x.quantity);
+          if (x.payment == null) {
+            cell("—");
+            continue;
+          }
+          const unfilled = x.status === "CANCELLED" && x.quantity_done === 0;
+          const raw = String(x.payment);
+          const parts = (unfilled ? raw.replace(/^-/, "") : raw).split(".");
+          parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+          const amount = parts.join(",");
+          const money = cell(amount + " " + x.currency);
+          if (unfilled) note(money, "Сумма заявки");
+          else if (x.status !== "EXECUTED") note(money, "По данным брокера");
+        }
+        if (!seen.size) target.textContent = "Операций за период нет";
+        cursor = reply.data.cursor;
+        ask("#next").innerHTML =
+          cursor && !cursors.has(cursor) ? btn("next", "Следующая страница", "box write") : "";
+        cursors.add(cursor);
+      },
+    );
+  }
   function limitForm() {
     if (!s.account) return brokerPanel();
     let results = [];
     dialog(
       "Новое поручение",
-      `<label>Шаблон${choice("template", "Шаблон", [["limit_buy", "Лимитная покупка"]], "limit_buy")}</label>
+      `<label>Шаблон${choice(
+        "template",
+        "Шаблон",
+        [
+          ["limit_buy", "Лимитная покупка"],
+          ["single_order", "Разовая заявка"],
+          ["python", "Python-поручение"],
+        ],
+        "limit_buy",
+      )}</label>
       <label>Тикер или название<input name="query" placeholder="Поиск акции"></label>
       ${btn("search", "Найти", "primary write")}<div id="results"></div>`,
       async (act, el) => {
@@ -1142,33 +1379,66 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         } else {
           const instrument_id = results[el.dataset.n].instrument_id;
           const r = await brokerCall("select", { instrument_id, account_id: s.account });
-          if (!fail(r) && modal.open) limitInputs(r.data);
+          if (r.ok && modal.open && ask("[name=template]").value === "python")
+            return form("create", context(s), instrument_id);
+          if (!fail(r) && modal.open)
+            limitInputs(r.data, ask("[name=template]").value === "single_order");
         }
       },
     );
   }
-  function limitInputs({ share: i, quote, available }) {
+  function limitInputs(data, single = false, side = "BUY", orderType = "LIMIT", quantity = "") {
+    const { share: i, quote, available, available_units } = data;
+    const marketOrder = orderType === "MARKET",
+      selling = side === "SELL";
     dialog(
-      "Лимитная покупка",
-      `<strong>${esc(i.ticker + " · " + i.name)}</strong>
+      single ? "Разовая заявка" : "Лимитная покупка",
+      `${
+        single
+          ? `<div class="row wrap">${choice(
+              "direction",
+              "Направление",
+              [
+                ["BUY", "Покупка"],
+                ["SELL", "Продажа"],
+              ],
+              side,
+            )}${choice(
+              "orderType",
+              "Тип заявки",
+              [
+                ["LIMIT", "Лимитная"],
+                ["MARKET", "Рыночная"],
+              ],
+              orderType,
+            )}</div>`
+          : ""
+      }
+      ${selling ? `<p>Доступно ${available_units} шт. Могут быть проданы акции, приобретённые вне TradeForge.</p>` : ""}
+      <strong>${esc(i.ticker + " · " + i.name)}</strong>
       <div class="brokerCard">${esc(i.venue)} · ${esc(i.currency)} · Лот ${i.lot_size} шт. · Шаг ${esc(rub(i.price_step))}
       <div>Последняя сделка · ${esc(rub(quote.price))} · ${time(s, quote.occurred_at, true)}</div></div>
-      <div class="row wrap"><label>Цена за акцию, ₽<input name="price" inputmode="decimal"></label>
+      <div class="row wrap">${marketOrder ? "<p>Цена исполнения заранее неизвестна</p>" : '<label>Цена за акцию, ₽<input name="price" inputmode="decimal"></label>'}
       <label>Количество лотов<input name="lots" inputmode="numeric"></label></div>
       <div class="brokerCard"><strong id="cost"></strong>Доступно · ${esc(rub(available))}</div>
-      ${i.can_buy ? btn("draft", "Создать черновик", "primary write") : "Лимитная покупка недоступна"}`,
+      ${(selling ? i.can_sell : i.can_buy) && (marketOrder ? i.market_available : i.limit_available) ? btn("draft", "Создать черновик", "primary write") : "Заявка недоступна"}`,
       async () => {
         if (!recalculate()) {
           ask(".error").textContent = "Проверьте цену и целое число лотов";
           return;
         }
         const r = await request("create", {
-          template_id: "limit_buy",
-          name: "Лимитная покупка",
+          template_id: single ? "single_order" : "limit_buy",
+          side,
+          order_type: orderType,
+          name: single ? "Разовая заявка" : "Лимитная покупка",
           description: "Одна заявка",
           account_id: s.account,
           instrument_id: i.instrument_id,
-          parameters: { price: normalized(price.value), lots: Number(lots.value) },
+          parameters: {
+            ...(marketOrder ? {} : { price: normalized(price.value) }),
+            lots: Number(lots.value),
+          },
         });
         if (fail(r)) return;
         modal.close();
@@ -1179,7 +1449,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       lots = ask("[name=lots]");
     function recalculate() {
       ask(".error").textContent = "";
-      const value = normalized(price.value),
+      const value = marketOrder ? String(quote.price) : normalized(price.value),
         output = ask("#cost");
       output.textContent = "Введите цену и число лотов";
       if (
@@ -1196,19 +1466,27 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         units + " акций · " + rub(cost.slice(0, -9) + "." + cost.slice(-9)) + " без комиссии";
       return total > 0n;
     }
-    price.oninput = lots.oninput = recalculate;
+    lots.value = quantity;
+    if (single) {
+      const direction = ask("[name=direction]"),
+        kind = ask("[name=orderType]");
+      direction.onchange = kind.onchange = () =>
+        limitInputs(data, true, direction.value, kind.value, direction.value !== side ? "" : lots.value);
+    }
+    if (price) price.oninput = recalculate;
+    lots.oninput = recalculate;
     recalculate();
   }
   function confirmBuy(c) {
     const { m, v } = c;
     dialog(
-      "Подтверждение покупки",
+      m.side === "SELL" ? "Подтверждение продажи" : "Подтверждение покупки",
       `<strong>T‑Invest · ${environment(s.broker)}</strong>
       <p>${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
       ${summaryBuy({ ...v.execution.preview, available: s.broker.snapshots[s.account]?.available ?? v.execution.preview.available })}
-      ${v.version > 1 ? "<p>Новая лимитная покупка создаст отдельную заявку на указанный объём.</p>" : ""}
+      ${v.version > 1 ? "<p>Новая версия создаст отдельную заявку на указанный объём.</p>" : ""}
       ${s.broker.sandbox ? "" : "<p>Будет отправлена заявка на реальные средства.</p>"}
-      ${btn("dismiss", "Отказаться", "box")}${btn("buy", "Подтвердить покупку", "primary write")}`,
+      ${btn("dismiss", "Отказаться", "box")}${btn("buy", m.side === "SELL" ? "Подтвердить продажу" : "Подтвердить покупку", "primary write")}`,
       () => mutate("start", { confirmation: v.execution.confirmation }, c),
     );
   }
@@ -1355,6 +1633,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const key = { mdDepth: "depth", mdQuery: "query", mdShare: "share", mdInterval: "interval" }[
         el.name
       ];
+      if (key === "depth") market.depthEdited = true;
       if (key) market[key] = key === "depth" ? el.valueAsNumber : el.value;
       return;
     }
@@ -1490,6 +1769,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
 
       case "refresh":
         return request();
+      case "overview":
+        return accountOverview();
       case "broker":
         return guard(brokerPanel);
       case "mode":
@@ -1608,11 +1889,17 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         return stale(c);
       case "start":
         if (m.template_id) return confirmBuy(c);
+        if (m.executor === "python" && !a)
+          return dialog(
+            "Запуск Python-поручения",
+            runtimeSummary(m, v) + btn("yes", "Подтвердить запуск", "primary write"),
+            () => mutate("start", { confirmation: v.runtime_info.confirmation }, c),
+          );
         return a ? replace(c, m) : mutate("start", {}, c);
       case "reconcile":
         return mutate("reconcile", {}, c);
       case "cancel":
-        if (v.status === "INTERRUPTED")
+        if (v.status === "INTERRUPTED" && m.executor !== "python")
           return dialog(
             "Отменить заявку?",
             `<p>${esc(m.ticker)} · v${v.version} · Остаток ${v.execution.remaining_lots} лот. Уже купленные акции останутся на счёте.</p>${btn("dismiss", "Назад", "box")}${btn("yes", "Подтвердить отмену", "danger box write")}`,

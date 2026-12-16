@@ -71,8 +71,10 @@ function rub(value) {
   return BigInt(whole).toLocaleString("ru-RU") + (rest ? "," + rest : "") + " ₽";
 }
 function summaryBuy(p) {
-  return `<div class="brokerCard"><strong>Покупка · ${p.lots} лот. × ${p.lot_size} = ${p.units} акций</strong>
- ${facts({ "За акцию": rub(p.limit_price), "Без комиссии": rub(p.cost), Комиссия: rub(p.commission), Доступно: p.available == null ? "Проверьте счёт" : rub(p.available) }, {})}</div>`;
+  return `<div class="brokerCard"><strong>${p.side === "SELL" ? "Продажа" : "Покупка"} · ${p.order_type || "LIMIT"} · ${p.lots} лот. × ${p.lot_size} = ${p.units} акций</strong>
+ ${p.order_type === "MARKET" ? `<p>Цена исполнения заранее неизвестна</p><p>Ориентир на ${esc(p.quoted_at)} · ${esc(rub(p.estimated_price))}</p>` : ""}
+ ${p.side === "SELL" ? `<p>Доступно ${p.available_units ?? "—"} шт. Могут быть проданы акции, приобретённые вне TradeForge.</p>` : ""}
+ ${facts({ ...(p.order_type === "MARKET" ? {} : { "За акцию": rub(p.limit_price) }), "Без комиссии": rub(p.cost), Комиссия: rub(p.commission), Доступно: p.available == null ? "Проверьте счёт" : rub(p.available) }, {})}</div>`;
 }
 function balanceView(s, x) {
   if (!x) return '<p class="muted">Данные счёта ещё не получены</p>';
@@ -84,19 +86,37 @@ function observation(s, v) {
   const o = v.execution;
   if (!o?.status) return "";
   return `<div class="brokerCard"><strong>Заявка · ${orderStates[o.status]}${o.uncertain ? " · Результат уточняется" : ""}</strong>
- <span>Исполнено · ${o.filled_lots} из ${o.preview.lots} лот.　Осталось · ${o.remaining_lots}</span>
+ <span>Исполнено · ${o.filled_lots} из ${o.preview.lots} лот.　${o.status === "CANCELLED" ? "Отменено" : "Осталось"} · ${o.remaining_lots}</span>
  <small>Сверка · ${time(s, o.checked_at, true)}　Наблюдение · ${v.observing ? "активно" : "остановлено"}</small>
  ${v.status === "INTERRUPTED" && v.observing && !o.uncertain ? "<strong>Алгоритм остановлен. Заявка остаётся у брокера и может исполниться</strong>" : ""}
  ${v.interrupted_at ? `<small>${esc(reasons[v.interruption_reason])} · ${time(s, v.interrupted_at, true)}</small>` : ""}</div>`;
 }
 function ordersView(s, m) {
+  const chain = m.versions
+    .flatMap((v) =>
+      (v.order_chain || []).map(
+        (o) => `<div>
+  <strong>v${v.version} · ${esc(o.side)} ${esc(o.stop_type || o.order_type)} · ${esc(orderStates[o.status] || o.status)}</strong>
+  <div>${esc(o.stop_id || o.order_id)} · № ${esc(o.external_id || "—")}</div>
+  ${o.replaces ? `<div>Вместо ${esc(o.replaces)}</div>` : ""}
+  <div>Лотов · ${o.lots} · ${o.stop_id ? `Стоп ≤ ${esc(rub(o.stop_price))} · ${o.expires_at ? time(s, o.expires_at, true) : "До отмены"} · Дочерняя № ${esc(o.child_external_id || "—")}` : `Исполнено · ${o.filled_lots} · Осталось · ${o.lots - o.filled_lots}`}</div>
+  ${o.limit_price ? `<div>Лимит · ${esc(rub(o.limit_price))}</div>` : ""}
+  ${o.trades.map((t) => `<div>Сделка · ${time(s, t.executed_at, true)} · ${t.units} шт. × ${esc(rub(t.price))}</div>`).join("")}
+  <small>${time(s, o.updated_at, true)} · ${esc(o.reason || "")}</small></div>`,
+      ),
+    )
+    .join("");
+  if (chain) return `<div id="orders" class="scroll pad">${chain}</div>`;
+
   const rows = m.versions.filter((v) => v.execution?.status).reverse();
   return `<div id="orders" class="scroll pad">${
     rows
       .map((v) => {
         const o = v.execution;
         return `<div><strong>v${v.version} · ${esc(m.ticker)} · ${orderStates[o.status]}</strong>
- <div>Лотов · ${o.preview.lots}　Исполнено · ${o.filled_lots}　Осталось · ${o.remaining_lots ?? "—"}</div>
+ <div>Команда · ${esc(o.command_status || "—")} · ${esc(m.side)} ${esc(m.order_type)}</div>
+ <div>Средняя цена · ${esc(rub(o.average_price))} · Комиссия · ${esc(rub(o.commission))}</div>
+ <div>Лотов · ${o.preview.lots}　Исполнено · ${o.filled_lots}　${o.status === "CANCELLED" ? "Отменено" : "Осталось"} · ${o.remaining_lots ?? "—"}</div>
  ${(o.trades || []).map((t) => `<div>Сделка · ${time(s, t.at, true)} · ${esc(t.lots)} лот. × ${esc(rub(t.price))}</div>`).join("")}
  <small>Отправка · ${time(s, o.created_at)}　Сверка · ${time(s, o.checked_at, true)}</small>
  ${v.message ? '<div class="error">' + esc(v.message) + "</div>" : ""}</div>`;
@@ -330,12 +350,30 @@ function parameters(s, c) {
     .join("");
   const header = `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`;
   return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
- ${observation(s, v)}${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason])} · ${time(s, v.finished_at, true)}</p>` : ""}
+ ${
+   m.executor === "python"
+     ? `<h3>Python · ${esc(statuses[v.status])}</h3>
+ <p>Запуск · ${time(s, v.started_at, true)} · Очередь · ${v.runtime_info.queue ?? "—"} · Источники · ${esc(v.runtime_info.sources === "READY" ? "Доступны" : v.runtime_info.sources ? "Данные недоступны" : "—")}</p>
+ <p>Последняя сверка · ${time(s, v.runtime_info.last_good, true)}</p><p>Обработка · ${time(s, v.runtime_info.last, true)} · ${esc(v.runtime_info.handler || "—")} · № ${v.runtime_info.sequence ?? 0}</p>
+ <pre>${esc(JSON.stringify({ Состояние: v.state, Таймеры: v.runtime_info.timers || v.runtime_info.spec?.timers, Расписание: v.runtime_info.spec?.schedules, Подписки: v.runtime_info.spec?.subscriptions || m.subscription_schema }, null, 2))}</pre>`
+     : ""
+ }
+ ${observation(s, v)}${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason] || v.finish_reason || "")} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;
 }
 function actions({ m, v, b, a }) {
   if (m.versions.some((x) => x.snapshot_schema !== undefined && x.snapshot_schema !== 1))
     return "Несовместимая схема состояния. Доступен только просмотр.";
+  if (
+    m.executor === "python" &&
+    ["INTERRUPTED", "FAILED"].includes(v.status) &&
+    m.versions.some((x) =>
+      x.order_chain?.some(
+        (o) => !["CANCELLED", "FILLED", "REJECTED", "EXPIRED", "TRIGGERED"].includes(o.status),
+      ),
+    )
+  )
+    return btn("cancel", "Отменить свои заявки", "danger write");
   if (v.status === "INTERRUPTED") {
     const o = v.execution;
     return (
@@ -383,7 +421,7 @@ function journal(s, { m, t, v }) {
    s.compact
      ? ""
      : !log
-       ? m.template_id
+       ? m.template_id || m.executor === "python"
          ? ordersView(s, m)
          : '<p class="muted pad">Данные о заявках недоступны</p>'
        : `<div class="scroll" id="events"><div class="event labels"><span>Время · ${zone}</span><span>Версия</span><span>Действие</span><span>Результат</span></div>

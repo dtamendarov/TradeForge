@@ -14,6 +14,8 @@ def request(client, command):
     body = command.get("body", {})
     if command.get("sid"):
         client.headers["X-TradeForge-Session"] = command["sid"]
+    if action in ("account-summary", "account-operations"):
+        return client.post("/api/v1/account/" + action.removeprefix("account-"), json=body)
     if action == "market-subscribe":
         return client.post(MARKET, json=body)
     if action == "market-unsubscribe":

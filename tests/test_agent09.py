@@ -1,7 +1,9 @@
 from shutil import copytree
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
-from packages.agent.context import Bundle, ROOT, MODES, Failure
+
+from packages.agent.context import MODES, ROOT, Bundle, Failure
 from packages.agent.contracts import output
 
 
@@ -28,14 +30,14 @@ def test_bundle(tmp_path):
 
 
 def test_schema():
-    question = dict(
-        message="?",
-        kind="CLARIFY",
-        intent="sell",
-        target=None,
-        missing_fields=["position_scope"],
-        questions={"position_scope": "Что продать?"},
-    )
+    question = {
+        "message": "?",
+        "kind": "CLARIFY",
+        "intent": "sell",
+        "target": None,
+        "missing_fields": ["position_scope"],
+        "questions": {"position_scope": "Что продать?"},
+    }
     t = TypeAdapter(output("intake"))
     assert t.validate_python(question).kind == "CLARIFY"
     for patch in (

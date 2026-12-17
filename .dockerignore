@@ -12,3 +12,8 @@
 **/*.key
 **/*.bak
 **/*.backup
+
+!docs/mandate-v1.md
+!docs/trading-sdk-07.md
+!infrastructure/analysis/package*.json
+!examples/observer.py

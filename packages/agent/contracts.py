@@ -2,7 +2,8 @@
 
 from typing import Annotated, Literal, Self
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator, PositiveInt
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveInt, model_validator
 
 Text = Annotated[str, Field(min_length=1, max_length=4096, pattern=r"\S")]
 Missing = Literal[

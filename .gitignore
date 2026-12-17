@@ -35,3 +35,5 @@ id_ed25519
 *.db-*
 *.bak
 *.backup
+
+node_modules/

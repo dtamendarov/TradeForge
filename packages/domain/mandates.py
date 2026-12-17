@@ -176,6 +176,7 @@ class Change(BaseModel):
 
 
 class MandateVersion(MandateState):
+    generation_info: dict = {}
     runtime_info: dict = {}
     order_chain: list[dict] = Field(default_factory=list)
     execution: dict | None = Field(

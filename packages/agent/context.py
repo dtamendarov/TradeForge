@@ -1,7 +1,9 @@
+import json
 from hashlib import sha256
 from pathlib import Path
-import json
+
 from pydantic import TypeAdapter
+
 from .contracts import ROUTES, output
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +53,9 @@ class Bundle:
                 raise Failure("DOCUMENTATION_UNAVAILABLE")
         except OSError as exc:
             raise Failure("DOCUMENTATION_UNAVAILABLE") from exc
+        from .checks import signatures
+
+        self.docs["methods"] = signatures()
         self.snapshot = "\n".join(self.docs.values())
         self.reference = digest(self.snapshot)
 

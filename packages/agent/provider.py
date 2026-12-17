@@ -1,0 +1,218 @@
+import asyncio
+import os
+import secrets
+from contextvars import ContextVar
+from time import monotonic
+
+import httpx
+from pydantic import BaseModel, Field, PositiveInt, SecretStr
+
+from .context import MODES, ROOT, Failure
+
+
+class Settings(BaseModel):
+    enabled: bool = True
+    base_url: str = "http://77.50.203.6/v1"
+    verified_http_url: str = ""
+    model: str = ""
+    token: SecretStr = SecretStr("")
+    timeout_seconds: PositiveInt = 60
+    max_output_tokens: PositiveInt = 8192
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    mode: str = "agent_v3"
+    max_requests: PositiveInt = 16
+    max_tools: PositiveInt = 32
+    max_tokens: PositiveInt = 80000
+    task_seconds: PositiveInt = 300
+    max_fixes: int = Field(default=3, ge=0, le=3)
+
+    @classmethod
+    def load(cls):
+        path = ROOT / ".env"
+        env = {}
+        if path.is_file():
+            for line in path.read_text().splitlines():
+                k, _, v = line.partition("=")
+                if k.startswith("AGENT_"):
+                    env[k] = v.strip().strip("'\"")
+        env.update(os.environ)
+        data = {
+            k: env["AGENT_" + k.upper()] for k in cls.model_fields if "AGENT_" + k.upper() in env
+        }
+        if not data.get("temperature"):
+            data.pop("temperature", None)
+        return cls(**data)
+
+    def status(self):
+        if not self.enabled:
+            return "DISABLED"
+        u = httpx.URL(self.base_url)
+        if (
+            not self.token.get_secret_value().strip()
+            or not u.host
+            or u.userinfo
+            or u.query
+            or u.fragment
+            or u.scheme not in ("https", "http")
+            or self.mode not in MODES
+        ):
+            return "NOT_CONFIGURED"
+        if u.scheme == "http" and self.verified_http_url != self.base_url:
+            return "TRANSPORT_UNVERIFIED"
+        return "CHECKING"
+
+
+class Budget:
+    def __init__(self, cfg, emit=lambda *a, **kw: None):
+        self.cfg = cfg.model_copy(
+            update={"token": SecretStr(""), "base_url": "", "verified_http_url": ""}
+        )
+        self.requests = self.tools = self.tokens = 0
+        self.seconds = cfg.task_seconds
+        self.deadline = monotonic() + self.seconds
+        self.emit = emit
+        self.error = None
+
+    def check(self):
+        if self.error or monotonic() >= self.deadline or self.tokens >= self.cfg.max_tokens:
+            self.error = self.error or "LIMIT_REACHED"
+            raise Failure(self.error)
+
+
+active = ContextVar("agent_budget", default=None)
+
+
+class Client(httpx.AsyncClient):
+    async def send(self, request, **kwargs):
+        b = active.get()
+        cfg = b.cfg
+        kwargs["follow_redirects"] = False
+        for attempt in range(1 if cfg.mode == "baseline" else 2):
+            b.check()
+            if b.requests >= cfg.max_requests or b.tokens + len(request.content) >= cfg.max_tokens:
+                b.error = "LIMIT_REACHED"
+                raise Failure(b.error)
+            b.requests += 1
+            start = monotonic()
+            delay = 0.2
+            try:
+                async with asyncio.timeout(min(cfg.timeout_seconds, b.deadline - start)):
+                    response = await super().send(request, **kwargs)
+                    code = response.status_code
+                    if not kwargs.get("stream") or "event-stream" not in response.headers.get(
+                        "content-type", ""
+                    ):
+                        await response.aread()
+                        try:
+                            usage = response.json().get("usage") or {}
+                        except (ValueError, AttributeError):
+                            usage = {}
+                        n = usage.get("total_tokens")
+                        b.tokens += (
+                            n
+                            if isinstance(n, int) and n > 0
+                            else len(request.content) + len(response.content)
+                        )
+                        b.emit("tokens", source="provider" if n else "estimate", tokens=b.tokens)
+                    elif code == 200:
+                        b.tokens += len(request.content) + cfg.max_output_tokens
+                    b.emit("http", attempt=b.requests, status=code, duration=monotonic() - start)
+                    if code in (401, 403):
+                        b.error = "AUTH_ERROR"
+                    if code != 429 and code < 500:
+                        return response
+                    retry = response.headers.get("retry-after", "")
+                    if retry.isdigit():
+                        delay = int(retry)
+                    await response.aclose()
+            except (httpx.TransportError, TimeoutError):
+                b.emit("http", attempt=b.requests, status=0, duration=monotonic() - start)
+            if attempt or cfg.mode == "baseline" or monotonic() + delay >= b.deadline:
+                b.error = "TEMPORARILY_UNAVAILABLE"
+                raise Failure(b.error)
+            await asyncio.sleep(delay)
+
+
+class Probe(BaseModel):
+    value: str
+
+
+class Provider:
+    def __init__(self, config=None, transport=None):
+        self.http = None
+        self.stream = False
+        self.transport = transport
+        self.name = ""
+        try:
+            self.cfg = config or Settings.load()
+            self.status = self.cfg.status()
+            self.name = self.cfg.model.strip()
+        except Exception:  # noqa: BLE001 - never expose provider errors
+            self.cfg = Settings(enabled=False)
+            self.status = "NOT_CONFIGURED"
+
+    async def check(self):
+        if self.cfg.status() != "CHECKING":
+            return
+        self.status = "CHECKING"
+        b = Budget(self.cfg.model_copy(update={"mode": "agent_v3", "max_requests": 10}))
+        token = active.set(b)
+        try:
+            from openai import AsyncOpenAI
+            from pydantic_ai import Agent, PromptedOutput
+            from pydantic_ai.models.openai import OpenAIChatModel
+            from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
+
+            if self.http is None:
+                self.http = Client(
+                    transport=self.transport,
+                    trust_env=False,
+                    follow_redirects=False,
+                    timeout=self.cfg.timeout_seconds,
+                )
+            api = AsyncOpenAI(
+                api_key=self.cfg.token.get_secret_value(),
+                base_url=self.cfg.base_url.rstrip("/") + "/",
+                http_client=self.http,
+                max_retries=0,
+                timeout=self.cfg.timeout_seconds,
+            )
+            if not self.name:
+                self.status = "MODEL_REQUIRED"
+                ids = {m.id for m in (await api.models.list()).data if m.id.strip()}
+                if len(ids) != 1:
+                    return
+                self.name = ids.pop()
+            self.status = "CHECKING"
+            self.model = OpenAIChatModel(
+                self.name, provider=OpenAICompatibleProvider("tradeforge", openai_client=api)
+            )
+            plain = Agent(self.model, retries=0)
+            if not (await plain.run("Reply OK")).output.strip():
+                raise Failure("INCOMPATIBLE")
+            values = []
+
+            def neutral_probe() -> str:
+                values.append(secrets.token_hex(12))
+                return values[-1]
+
+            test = Agent(
+                self.model, tools=[neutral_probe], output_type=PromptedOutput(Probe), retries=0
+            )
+            result = await test.run("Call neutral_probe once and return its value unchanged.")
+            if values != [result.output.value]:
+                raise Failure("INCOMPATIBLE")
+            try:
+                async with plain.run_stream("Reply OK") as stream:
+                    self.stream = bool((await stream.get_output()).strip())
+            except Exception:  # noqa: BLE001 - never expose provider errors
+                self.stream = False
+            self.status = "AUTH_ERROR" if b.error == "AUTH_ERROR" else "READY"
+        except Exception:  # noqa: BLE001 - never expose provider errors
+            self.status = b.error or ("MODEL_REQUIRED" if not self.name else "INCOMPATIBLE")
+        finally:
+            active.reset(token)
+
+    async def close(self):
+        if self.http:
+            await self.http.aclose()

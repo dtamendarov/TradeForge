@@ -73,6 +73,10 @@ def test_provider():
     p = platform(fake)
     asyncio.run(p.check())
     assert (p.status, p.name, p.stream, len(fake.bodies)) == ("READY", "local", False, 4)
+    first, second = fake.bodies[1:3]
+    assert first["tool_choice"] == "required"
+    assert second["tool_choice"] == "none"
+    assert sum(m["role"] == "system" for m in first["messages"]) == 1
     assert Provider(Settings(token="test")).status == "TRANSPORT_UNVERIFIED"
     assert Provider(Settings(enabled=False)).status == "DISABLED"
 

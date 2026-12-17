@@ -160,6 +160,7 @@ class Provider:
         try:
             from openai import AsyncOpenAI
             from pydantic_ai import Agent, PromptedOutput
+            from pydantic_ai.capabilities import AbstractCapability
             from pydantic_ai.models.openai import OpenAIChatModel
             from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -185,7 +186,12 @@ class Provider:
                 self.name = ids.pop()
             self.status = "CHECKING"
             self.model = OpenAIChatModel(
-                self.name, provider=OpenAICompatibleProvider("tradeforge", openai_client=api)
+                self.name,
+                provider=OpenAICompatibleProvider(
+                    "tradeforge",
+                    openai_client=api,
+                    profile={"openai_chat_supports_multiple_system_messages": False},
+                ),
             )
             plain = Agent(self.model, retries=0)
             if not (await plain.run("Reply OK")).output.strip():
@@ -196,10 +202,22 @@ class Provider:
                 values.append(secrets.token_hex(12))
                 return values[-1]
 
+            class ProbeChoice(AbstractCapability):
+                def get_model_settings(self):
+                    return lambda ctx: {"tool_choice": "required" if ctx.run_step == 1 else "none"}
+
             test = Agent(
-                self.model, tools=[neutral_probe], output_type=PromptedOutput(Probe), retries=0
+                self.model,
+                tools=[neutral_probe],
+                output_type=PromptedOutput(Probe, template=False),
+                capabilities=[ProbeChoice()],
+                retries=0,
+                instructions="You must use the neutral_probe function to obtain a random secret value. You cannot know it in advance. First call the tool with no arguments. Only after receiving its result, return the exact result in the value field. Never invent or guess the result.",
             )
-            result = await test.run("Call neutral_probe once and return its value unchanged.")
+            result = await test.run(
+                "Call neutral_probe once and return its value unchanged. Return a JSON object "
+                "with one field named value containing the exact 24-character string from the tool."
+            )
             if values != [result.output.value]:
                 raise Failure("INCOMPATIBLE")
             try:

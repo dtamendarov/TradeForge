@@ -117,6 +117,8 @@ class Client(httpx.AsyncClient):
                     elif code == 200:
                         b.tokens += len(request.content) + cfg.max_output_tokens
                     b.emit("http", attempt=b.requests, status=code, duration=monotonic() - start)
+                    if code in (400, 422):
+                        b.error = "MODEL_REQUEST_REJECTED"
                     if code in (401, 403):
                         b.error = "AUTH_ERROR"
                     if code != 429 and code < 500:

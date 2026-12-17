@@ -83,6 +83,27 @@ class Access:
 
         return scrub(jsonable_encoder(value))
 
+    def mandate_list(self):
+        with self.scope() as (engine, _, _):
+            items = []
+            for m in engine.listing(self.account):
+                latest = m.versions[-1]
+                versions = [latest]
+                if m.active_version_id and m.active_version_id != latest.id:
+                    versions.insert(0, m.find(m.active_version_id))
+                items.append(
+                    {
+                        "id": str(m.id),
+                        "ticker": m.ticker,
+                        "name": m.name,
+                        "revision": m.revision,
+                        "versions": [
+                            {"version": v.version, "status": v.status.value} for v in versions
+                        ],
+                    }
+                )
+            return items
+
     def read(self, name, q, bundle):
         with self.scope() as (e, m, v):
             sdk = e.sdk
@@ -130,10 +151,7 @@ class Access:
             elif name == "get_operations":
                 data = sdk.get_operations(account, at - timedelta(days=7), at, limit=20).items
             elif name == "list_mandates":
-                data = [
-                    {"id": x.id, "name": x.name, "ticker": x.ticker, "revision": x.revision}
-                    for x in e.listing(account)
-                ]
+                data = self.mandate_list()
             elif name == "get_method_description":
                 data = (
                     next((x for x in signatures().splitlines() if f"def {q}(" in x), None)

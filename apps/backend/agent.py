@@ -99,6 +99,35 @@ def recover(broker, owner, body):
                 }
 
 
+LIST_REQUEST = re.compile(
+    r"(?:(?:покажи|показать|выведи|перечисли) )?(?:(?:все )?мои поручения|список (?:моих )?поручений|какие у меня (?:есть )?поручения)[.!?]*",
+    re.IGNORECASE,
+)
+VERSION_LABELS = {
+    "DRAFT": "Черновик",
+    "READY": "Готова",
+    "RUNNING": "В работе",
+    "STARTING": "Запускается",
+    "CANCELLING": "Отменяется",
+    "CANCELLED": "Отменена",
+    "FAILED": "Ошибка",
+    "INTERRUPTED": "Исполнение прервано",
+    "COMPLETED": "Завершена",
+}
+
+
+def format_mandates(items):
+    if not items:
+        return "На выбранном счёте пока нет поручений."
+    lines = [f"Поручений на выбранном счёте — {len(items)}"]
+    for row in items:
+        states = ", ".join(
+            f"v{v['version']} · {VERSION_LABELS[v['status']]}" for v in row["versions"]
+        )
+        lines.append(f"{row['ticker']} · {row['name']}\n{states}")
+    return "\n\n".join(lines)
+
+
 class Task:
     def __init__(self, svc, owner, access, prior):
         self.svc = svc
@@ -210,9 +239,19 @@ class Task:
                 self.svc.provider.status = code
             self.finish(
                 "FAILED"
-                if code in {"AUTH_ERROR", "INVALID_RESPONSE", "TEMPORARILY_UNAVAILABLE"}
+                if code
+                in {
+                    "AUTH_ERROR",
+                    "INVALID_RESPONSE",
+                    "TEMPORARILY_UNAVAILABLE",
+                    "MODEL_REQUEST_REJECTED",
+                }
                 else "BLOCKED",
                 code=code,
+                message={
+                    "INVALID_RESPONSE": "Не удалось разобрать ответ модели. Повторите запрос.",
+                    "MODEL_REQUEST_REJECTED": "Сервер модели отклонил запрос. Попробуйте новый диалог.",
+                }.get(code),
                 step=self.stage,
             )
         except Exception:  # noqa: BLE001 - never expose provider errors
@@ -225,6 +264,27 @@ class Task:
 
         mode = self.b.cfg.mode
         a = self.access
+        if (
+            stage == "intake"
+            and mode == "agent_v3"
+            and not self.context["answers"]
+            and LIST_REQUEST.fullmatch(" ".join(self.ask.text.split()))
+        ):
+            self.stage = "EXPLAINING"
+            self.b.check()
+            self.b.tools += 1
+            self.emit("tool", name="list_mandates")
+            items = await asyncio.to_thread(a.mandate_list)
+            self.b.check()
+            with a.scope():
+                self.finish(
+                    "DONE",
+                    kind="ANSWER",
+                    message=format_mandates(items),
+                    facts=["list_mandates"],
+                    at=now().isoformat(),
+                )
+            return
         profile, steps, options = scenario(self.ask.text, self.context["answers"])
         self.info["scenario"] = profile
         while True:
@@ -520,7 +580,8 @@ def register_agent(app, broker, lab):
             if t.ask.account_id == body.account_id and t.ask.dialog_id == body.dialog_id:
                 if t.stage not in FINAL:
                     raise HTTPException(409)
-                prior.append([t.ask.text, t.result.get("message")])
+                if t.result.get("facts") != ["list_mandates"]:
+                    prior.append([t.ask.text, t.result.get("message")])
         if saved := recover(broker, owner, body):
             return saved
         if svc.provider.status != "READY":

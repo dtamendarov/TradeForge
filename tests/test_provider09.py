@@ -452,3 +452,41 @@ def test_redacted_events(chat):
         x not in json.dumps(traces)
         for x in ("secret_input", "synthetic", "demo-account-01", "Bearer")
     )
+
+
+def test_list_only_selected_account(chat):
+    c, f = chat
+
+    def ask(text):
+        r = c.post("/ask", json=request_body(text))
+        row = wait(c, "/agent/tasks/" + r.json()["task_id"])
+        assert row["stage"] == "DONE", row
+        return row["result"]["message"]
+
+    assert "нет поручений" in ask("Показать мои поручения")
+    for account, name in [("demo-account-01", "Первое"), ("demo-account-02", "Чужое")]:
+        r = c.post(
+            "/api/v1/mandates",
+            json={
+                "account_id": account,
+                "instrument_id": "demo-equity-01",
+                "name": name,
+                "description": "Test",
+                "instruction": "Buy",
+                "algorithm": "Buy",
+                "script": "Demo",
+                "parameters": {"lots": 1},
+                "parameter_schema": [{"key": "lots", "type": "integer", "name": "Lots"}],
+            },
+        )
+        assert r.status_code == 201
+    text = ask("Покажи мои поручения!")
+    assert "Первое" in text and "Черновик" in text and "Чужое" not in text
+    assert not f.bodies
+    f.answers = [httpx.Response(400, json={"error": {"message": "private"}})]
+    row = wait(
+        c,
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body("Объясни мои поручения")).json()["task_id"],
+    )
+    assert row["result"]["code"] == "MODEL_REQUEST_REJECTED" and "private" not in str(row)

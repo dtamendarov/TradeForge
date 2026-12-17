@@ -1,0 +1,450 @@
+import asyncio
+import json
+from time import sleep
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from apps.backend.main import create_app
+from packages.agent.provider import Provider, Settings
+
+
+def response(content="OK", calls=None):
+    msg = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = calls
+    return httpx.Response(
+        200,
+        json={
+            "id": "chatcmpl-demo",
+            "model": "local",
+            "created": 1,
+            "object": "chat.completion",
+            "choices": [
+                {"index": 0, "finish_reason": "tool_calls" if calls else "stop", "message": msg}
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+        },
+    )
+
+
+def call(name):
+    return response(
+        None, [{"id": "probe", "type": "function", "function": {"name": name, "arguments": "{}"}}]
+    )
+
+
+class Fake:
+    def __init__(self):
+        self.bodies = []
+        self.answers = []
+
+    def __call__(self, r):
+        assert r.url.host == "model.invalid"
+        if r.url.path == "/v1/models":
+            return httpx.Response(200, json={"object": "list", "data": [{"id": "local"}]})
+        assert r.url.path == "/v1/chat/completions"
+        body = json.loads(r.content)
+        self.bodies.append(body)
+        if body.get("stream"):
+            return httpx.Response(400, json={})
+        if self.answers:
+            return self.answers.pop(0)
+        if body.get("tools"):
+            last = body["messages"][-1]
+            if last["role"] == "tool":
+                assert last["tool_call_id"] == "probe"
+                return response(json.dumps({"value": last["content"]}))
+            return call("neutral_probe")
+        return response()
+
+
+def platform(fake, **kwargs):
+    return Provider(
+        Settings(base_url="https://model.invalid/v1", token="synthetic", **kwargs),
+        httpx.MockTransport(fake),
+    )
+
+
+def test_provider():
+    fake = Fake()
+    p = platform(fake)
+    asyncio.run(p.check())
+    assert (p.status, p.name, p.stream, len(fake.bodies)) == ("READY", "local", False, 4)
+    assert Provider(Settings(token="test")).status == "TRANSPORT_UNVERIFIED"
+    assert Provider(Settings(enabled=False)).status == "DISABLED"
+
+
+@pytest.mark.parametrize(
+    "code,count,status", [(401, 1, "AUTH_ERROR"), (429, 5, "READY"), (302, 1, "INCOMPATIBLE")]
+)
+def test_transport(code, count, status):
+    fake = Fake()
+    fake.answers = [httpx.Response(code, json={}, headers={"location": "https://other.invalid"})]
+    p = platform(fake, model="local")
+    asyncio.run(p.check())
+    assert (len(fake.bodies), p.status) == (count, status)
+
+
+def test_stage():
+    from packages.agent.context import Bundle, Failure
+    from packages.agent.model import AgentDependencies, run_stage
+    from packages.agent.provider import Budget
+
+    async def run(mode):
+        fake = Fake()
+        p = platform(fake, mode=mode)
+        await p.check()
+        fake.bodies.clear()
+        fake.answers = [response("invalid")]
+        baseline = mode == "baseline"
+        if not baseline:
+            fake.answers += [
+                call("get_balance"),
+                response(
+                    json.dumps(
+                        {"result": {"kind": "ANSWER", "message": "test", "facts": ["fact-1"]}}
+                    )
+                ),
+            ]
+        deps = AgentDependencies(
+            "baseline" if baseline else "explain",
+            Bundle(),
+            Budget(p.cfg),
+            lambda n, q: {"value": 100},
+            {},
+            "task",
+            "request",
+        )
+        if baseline:
+            with pytest.raises(Failure):
+                await run_stage(p, deps, {}, [])
+            assert len(fake.bodies) == 1 and not (set(fake.bodies[0]) & {"tools", "tool_choice"})
+        else:
+            assert (await run_stage(p, deps, {}, [])).facts == ["fact-1"]
+            assert deps.budget.requests == 3 and deps.budget.tools == 1
+
+    asyncio.run(run("baseline"))
+    asyncio.run(run("agent_v3"))
+
+
+def result(kind, **kwargs):
+    return response(json.dumps({"result": {"kind": kind, "message": "test", **kwargs}}))
+
+
+def request_body(text, **kwargs):
+    return {
+        "text": text,
+        "account_id": "demo-account-01",
+        "instrument_id": "demo-equity-01",
+        "request_id": str(uuid4()),
+        **kwargs,
+    }
+
+
+def wait(client, path):
+    for _ in range(300):
+        row = client.get(path).json()
+        if row["stage"] in ("DONE", "FAILED", "BLOCKED", "CANCELLED") or row["stage"].startswith(
+            "WAITING"
+        ):
+            return row
+        sleep(0.025)
+    pytest.fail("task timeout")
+
+
+@pytest.fixture
+def chat():
+    app = create_app()
+    fake = Fake()
+    app.state.agent.provider = platform(fake)
+    with TestClient(app, headers={"X-Agent-Session": "local"}) as c:
+        for _ in range(100):
+            if c.get("/agent/status").json()["status"] == "READY":
+                break
+            sleep(0.01)
+        assert app.state.agent.provider.status == "READY"
+        fake.bodies.clear()
+        yield c, fake
+
+
+def test_task(chat):
+    c, f = chat
+    assert c.post("/ask", json=request_body(" ")).status_code == 422
+    f.answers = [
+        result("ROUTE", intent="explain", complex=False),
+        call("get_balance"),
+        result("ANSWER", facts=["fact-1"]),
+    ]
+    body = request_body("Какой баланс?")
+    r = c.post("/ask", json=body)
+    assert r.status_code == 202, r.text
+    path = "/agent/tasks/" + r.json()["task_id"]
+    assert c.get(path, headers={"X-Agent-Session": "other"}).status_code == 404
+    row = wait(c, path)
+    assert row["stage"] == "DONE", row
+    assert c.post("/ask", json=body).json() == row
+    assert len(f.bodies) == 3 and "demo-account-01" not in json.dumps(f.bodies)
+
+
+def test_plan_cancel(chat):
+    c, f = chat
+    f.answers = [
+        result(
+            "CLARIFY",
+            intent="buy",
+            target=None,
+            missing_fields=["quantity"],
+            questions={"quantity": "Сколько?"},
+        ),
+        result("ROUTE", intent="generate", complex=True),
+        result(
+            "PLAN",
+            instrument="DEMO",
+            entry="120",
+            actions="buy",
+            repetition="once",
+            exit_rule="none",
+            position_scope="own",
+            parameters={},
+            subscriptions=[],
+            timers=[],
+            examples=["120"],
+        ),
+    ]
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("Купи при росте")).json()["task_id"]
+    assert wait(c, path)["stage"] == "WAITING_INPUT"
+    body = {"request_id": str(uuid4()), "action": "answer", "text": "1 лот", "revision": 1}
+    assert c.post(path + "/reply", json=body).status_code == 202
+    row = wait(c, path)
+    assert row["stage"] == "WAITING_PLAN_APPROVAL", row
+    assert c.post(path + "/reply", json=body | {"request_id": str(uuid4())}).status_code == 409
+    assert c.post(path + "/cancel").json()["stage"] == "CANCELLED"
+    assert not c.get("/api/v1/mandates").json()
+
+
+def test_change_and_confirm(chat):
+    c, f = chat
+    base = "/api/v1/mandates"
+    m = c.post(
+        base,
+        json={
+            "account_id": "demo-account-01",
+            "instrument_id": "demo-equity-01",
+            "name": "Demo",
+            "description": "Test",
+            "instruction": "Buy",
+            "algorithm": "Buy",
+            "script": "Demo",
+            "parameters": {"lots": 1},
+            "parameter_schema": [{"key": "lots", "type": "integer", "name": "Lots"}],
+        },
+    ).json()
+    mid = m["id"]
+    vid = m["versions"][0]["id"]
+
+    def ask(text, m):
+        r = c.post(
+            "/ask", json=request_body(text, mandate_id=mid, version_id=vid, revision=m["revision"])
+        )
+        return "/agent/tasks/" + r.json()["task_id"]
+
+    f.answers = [
+        result("ROUTE", intent="modify", complex=False),
+        result("PARAMETER_CHANGE", version_id=vid, old={"lots": 1}, new={"lots": 2}),
+    ]
+    original = request_body(
+        "Измени объём на 2 лота", mandate_id=mid, version_id=vid, revision=m["revision"]
+    )
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=original).json()["task_id"])
+    assert row["stage"] == "DONE", row
+    m = c.get(base + "/" + mid).json()
+    assert [v["parameters"]["lots"] for v in m["versions"]] == [1, 2]
+    c.app.state.agent.tasks.clear()
+    assert c.post("/ask", json=original).json()["result"]["object"] == row["result"]["object"]
+    assert c.post("/ask", json=original | {"text": "Измени на 3"}).status_code == 409
+    m = c.post(f"{base}/{mid}/versions/{vid}/validate", json={"revision": m["revision"]}).json()
+    f.answers = [
+        result("ROUTE", intent="action", complex=False),
+        result("ACTION_PROPOSAL", action="start", mandate_id=mid, version_id=vid),
+    ]
+    path = ask("Запусти поручение", m)
+    row = wait(c, path)
+    assert row["stage"] == "WAITING_CONFIRMATION", row
+    reply = {"request_id": str(uuid4()), "revision": 1, "action": "answer", "text": "да"}
+    assert c.post(path + "/reply", json=reply).status_code == 409
+    assert c.get(base + "/" + mid).json()["active_version_id"] is None
+    reply.update(action="confirm", confirmation=row["result"]["confirmation"])
+    done = c.post(path + "/reply", json=reply)
+    assert done.json()["result"]["object"]["status"] == "RUNNING", done.text
+    assert c.post(path + "/reply", json=reply).json() == done.json()
+
+
+@pytest.mark.parametrize("ids", [[], ["a", "b"]])
+def test_model_required(ids):
+    def catalog(request):
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"object": "list", "data": [{"id": x} for x in ids]})
+
+    p = platform(catalog)
+    asyncio.run(p.check())
+    assert p.status == "MODEL_REQUIRED"
+
+
+def test_no_tools():
+    fake = Fake()
+    fake.answers = [response("OK"), response('{"value":"guessed"}')]
+    p = platform(fake)
+    asyncio.run(p.check())
+    assert p.status == "INCOMPATIBLE"
+
+
+def test_offline():
+    with TestClient(create_app()) as c:
+        b = request_body("test")
+        assert c.post("/ask", json=b).status_code == 401
+        c.headers.update({"X-Agent-Session": "local"})
+        assert c.get("/health").headers["X-TradeForge-Agent"] == "DISABLED"
+        assert c.post("/ask", json=b | {"model": "other"}).status_code == 422
+        r = c.post("/ask", json=b)
+        assert r.status_code == 503 and b["request_id"] in r.text
+
+
+@pytest.mark.parametrize(
+    "mode,n,repeat", [("agent_v3", 4, False), ("agent_v2", 1, False), ("agent_v3", 2, True)]
+)
+def test_repairs(chat, mode, n, repeat):
+    c, f = chat
+    c.app.state.agent.provider.cfg.mode = mode
+    f.answers = [result("ROUTE", intent="generate", complex=False)]
+    for i in range(5):
+        f.answers.append(
+            result(
+                "CANDIDATE",
+                title="demo",
+                description="demo",
+                parameters={},
+                source="class Bad(" + str(0 if repeat else i),
+            )
+        )
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("Купи 1 лот")).json()["task_id"]
+    row = wait(c, path)
+    assert row["stage"] == "FAILED" and row["fixes"] == n - 1, row
+    if repeat:
+        assert row["result"]["code"] == "NO_PROGRESS"
+    assert len(f.bodies) == n + 1
+    assert not c.get("/api/v1/mandates").json()
+
+
+def test_shared_budget(chat):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_requests = 2
+    f.answers = [
+        result(
+            "CLARIFY",
+            intent="buy",
+            target=None,
+            missing_fields=["quantity"],
+            questions={"quantity": "Сколько?"},
+        ),
+        result("ROUTE", intent="generate", complex=False),
+    ]
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("Купи DEMO")).json()["task_id"]
+    assert wait(c, path)["stage"] == "WAITING_INPUT"
+    c.post(
+        path + "/reply",
+        json={"action": "answer", "text": "1 лот", "request_id": str(uuid4()), "revision": 1},
+    )
+    row = wait(c, path)
+    assert row["stage"] == "BLOCKED" and row["result"]["code"] == "LIMIT_REACHED", row
+    assert len(f.bodies) == 2
+
+
+def test_invalid_sdk():
+    from packages.agent.checks import static_check
+    from packages.domain.mandates import Problem
+
+    for cmd in [
+        "c.sdk.no_such_method()",
+        'c.sdk.place_order(side="BUY",lots="many")',
+        "c.sdk.place_order(lots=1)",
+    ]:
+        with pytest.raises(Problem) as e:
+            static_check(
+                "from tradeforge import Mandate\nclass Test(Mandate):\n parameters={}\n state={}\n timers=[{'name':'once','seconds':1}]\n def on_timer(self,c,event):\n  "
+                + cmd
+            )
+        assert e.value.code == "TYPE_ERROR"
+
+
+def test_stream_probe():
+    fake = Fake()
+
+    def transport(r):
+        if r.method == "POST" and json.loads(r.content).get("stream"):
+            chunks = []
+            for text in ["O", "K", None]:
+                chunk = {
+                    "id": "chatcmpl-demo",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "local",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": text} if text else {},
+                            "finish_reason": None if text else "stop",
+                        }
+                    ],
+                }
+                chunks.append("data: " + json.dumps(chunk) + "\n\n")
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content="".join(chunks) + "data: [DONE]\n\n",
+            )
+        return fake(r)
+
+    p = platform(transport)
+    asyncio.run(p.check())
+    assert p.status == "READY" and p.stream
+
+
+def test_cancel_late_response(chat, monkeypatch):
+    from threading import Event
+
+    from packages.agent import model
+    from packages.agent.contracts import Route
+
+    started = Event()
+
+    async def delayed(*args):
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            return Route(kind="ROUTE", message="test", intent="generate", complex=False)
+
+    monkeypatch.setattr(model, "run_stage", delayed)
+    c, _ = chat
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("Купи 1 лот")).json()["task_id"]
+    assert started.wait(1)
+    assert c.post(path + "/cancel").json()["stage"] == "CANCELLED"
+    assert c.get(path).json()["stage"] == "CANCELLED"
+    assert c.get("/api/v1/mandates").json() == []
+
+
+def test_redacted_events(chat):
+    c, f = chat
+    traces = []
+    c.app.state.agent.sink = traces.append
+    f.answers = [result("ROUTE", intent="explain", complex=False), result("ANSWER", facts=[])]
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("secret_input")).json()["task_id"]
+    assert wait(c, path)["stage"] == "DONE"
+    assert {"http", "stage", "run", "state"} <= {r["event"] for r in traces}
+    assert all(
+        x not in json.dumps(traces)
+        for x in ("secret_input", "synthetic", "demo-account-01", "Bearer")
+    )

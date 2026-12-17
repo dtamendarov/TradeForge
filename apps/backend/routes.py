@@ -38,6 +38,7 @@ def register_routes(app: FastAPI, sdk: TradingSDK, adapter_name: str, ready: Cal
 
     @app.get("/health", responses={503: {"model": Health}})
     def health(response: Response) -> Health:
+        response.headers["X-TradeForge-Agent"] = app.state.agent.provider.status
         try:
             available = ready()
         except AdapterUnavailable:
@@ -47,7 +48,9 @@ def register_routes(app: FastAPI, sdk: TradingSDK, adapter_name: str, ready: Cal
         return Health(status="ready" if available else "unavailable", adapter=adapter_name)
 
     @app.get("/version")
-    def version() -> Version:
+    def version(response: Response) -> Version:
+        response.headers["X-TradeForge-Contract"] = "Mandate v1"
+        response.headers["X-TradeForge-Prompts"] = "1.0"
         return Version(version=app.version, build=os.getenv("BUILD_ID", "local"))
 
     @app.get(

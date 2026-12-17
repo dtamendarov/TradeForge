@@ -280,11 +280,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       s.dialogs = conversations(s);
       modal.close();
       s.broker = d.broker;
+      s.remote = d.agent_status === "READY" && !s.demo;
+      s.agentStatus = d.agent_status;
       notice(d.broker.error, true);
       redraw = true;
     }
     if (d.online) {
       s.last = new Date();
+      redraw ||= d.agent_status !== s.agentStatus;
       redraw ||= s.version?.version !== d.version.version || s.health?.adapter !== d.health.adapter;
       s.health = d.health;
       s.version = d.version;
@@ -328,6 +331,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       }
       s.brokerChanged = switched;
       s.broker = d.broker;
+      s.remote = d.agent_status === "READY" && !s.demo;
+      s.agentStatus = d.agent_status;
       brokerNames = s.broker?.accounts || {};
       s.settings = { ...d, accounts: s.broker?.connected ? Object.keys(brokerNames) : d.accounts };
       if (switched) {
@@ -404,7 +409,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     ui.innerHTML = `<header class="row">${ib("tree", "menu", s.agent ? "История диалогов" : "Поручения", "small-screen")}<div class="brand" role="img" aria-label="TradeForge">${logo}<b>TradeForge</b></div>
   <div class="layout">${switcher(["Студия", "Агент"], s.agent ? "Агент" : "Студия", "layout")}</div>
   <label class="account">Счёт ${choice("account", "Счёт", accounts(s), s.account)}</label><i></i>
-  <span class="agent-indicator">${s.demo ? "Демо-агент" : "Агент не подключён"}</span>${s.broker?.connected ? btn("broker", "T‑Invest · " + environment(s.broker), "mode") : btn("mode", "Учебный режим", "mode") + btn("broker", "Не подключено", "brokerStatus")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
+  <span class="agent-indicator">${s.remote ? "TradeForge Agent" : s.demo ? "Демо-агент" : "Агент не подключён"}</span>${s.broker?.connected ? btn("broker", "T‑Invest · " + environment(s.broker), "mode") : btn("mode", "Учебный режим", "mode") + btn("broker", "Не подключено", "brokerStatus")}<div class="connection">${status}</div>${ib("refresh", "refresh", "Обновить")}${ib("theme", theme === "cobalt" ? "sun" : "moon", themeAction(), "theme-toggle")}</header>
   <div class="workspace">
   ${
     s.agent
@@ -764,10 +769,62 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (pending) await pending.done;
     await request("refresh", {}, m || null, null);
   }
+  async function remoteTask(chat, action, body = {}) {
+    const current = chat.task;
+    const seq = (chat.seq = (chat.seq || 0) + 1);
+    const reply = await request(
+      action,
+      action === "ask"
+        ? body
+        : {
+            task_id: current.task_id,
+            ...(action === "agent-reply"
+              ? { revision: current.revision, request_id: crypto.randomUUID() }
+              : {}),
+            ...body,
+          },
+    );
+    if (seq !== chat.seq) return;
+    if (!reply?.ok) {
+      chat.waiting = false;
+      render();
+      return notice(reply?.data?.code || "Не удалось получить ответ агента", true);
+    }
+    const task = (chat.task = reply.data),
+      r = task.result;
+    const done = ["DONE", "FAILED", "BLOCKED", "CANCELLED"].includes(task.stage);
+    const polling = !done && !task.stage.startsWith("WAITING");
+    let item = chat.messages.find((x) => x.id === task.task_id);
+    if (!item || action === "agent-reply") {
+      if (item) item.id = crypto.randomUUID();
+      item = { role: "assistant", id: task.task_id, at: Date.now() };
+      chat.messages.push(item);
+    }
+    chat.active = done ? null : task.task_id;
+    chat.waiting = polling || task.stage === "WAITING_CONFIRMATION";
+    item.task = task;
+    item.label =
+      "TradeForge Agent · " + (taskStages[task.stage] || task.stage) + " · Исправлений " + task.fixes;
+    item.text = [
+      r.message || r.code,
+      ...Object.values(r.questions || {}),
+      taskDetails(r),
+      r.next_action,
+      r.minimum_amount ? "Минимальная сумма · " + r.minimum_amount : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    render();
+    if (s.dialogs.current() === chat) scrollLatest(chat);
+    if (polling)
+      setTimeout(() => {
+        if (chat.seq === seq && chat.active && chat.account === s.account) remoteTask(chat, "agent-get");
+      }, 900);
+  }
   async function sendMessage() {
     const chat = s.dialogs.current(),
       { m, v } = linked(s, chat);
-    if (!s.demo || !s.online || chat.waiting || !chat.input.trim()) return;
+    if ((!s.demo && !s.remote) || !s.online || chat.waiting || !chat.input.trim()) return;
     const msg = {
       id: crypto.randomUUID(),
       dialogId: chat.id,
@@ -788,6 +845,23 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     render();
     scrollLatest(chat);
     $("[name=message]")?.focus();
+    if (s.remote) {
+      if (chat.active)
+        return remoteTask(chat, "agent-reply", {
+          action: chat.task.stage === "WAITING_PLAN_APPROVAL" ? "edit" : "answer",
+          text: msg.text,
+        });
+      return remoteTask(chat, "ask", {
+        text: msg.text,
+        request_id: msg.id,
+        dialog_id: chat.id,
+        account_id: chat.account,
+        mandate_id: m?.id,
+        version_id: v?.id,
+        revision: m?.revision,
+        instrument_id: m?.instrument_id,
+      });
+    }
     await Promise.all([new Promise((done) => setTimeout(done, 650)), refreshObject(m)]);
     const feed = $("#chat");
     const visible = s.dialogs.current() === chat && feed;
@@ -1033,7 +1107,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       s.detail = null;
       openCard(s, m, v.id);
       const tab = s.tabs.get(m.id);
-      tab.section = "Параметры";
+      tab.section = el.dataset.section || "Параметры";
       tab.marked = msg.changes?.map((x) => x.key);
       render();
       request();
@@ -1555,6 +1629,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         '<label class="demo"><input type="checkbox" name="demo" ' +
         (s.demo ? "checked" : "") +
         '>Демо-агент</label><p class="muted">Фиксированные учебные сценарии. Подключение LLM не требуется.</p>' +
+        "<p>TradeForge Agent · " +
+        esc(s.agentStatus || "Недоступен") +
+        "</p><p>Поставщику модели могут передаваться текст чата, код поручения, рыночные данные, позиции и операции выбранного счёта.</p>" +
+        btn("agent-check", "Проверить подключение", "box") +
         details({ health: s.health, version: s.version }) +
         btn("dismiss", "Готово", "box"),
       () => guard(brokerPanel),
@@ -1563,6 +1641,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     ask(".appearance").onchange = (e) => setTheme(e.target.value);
     ask("[name=demo]").onchange = (e) => {
       s.demo = e.target.checked;
+      s.remote = !s.demo && s.agentStatus === "READY";
       render();
     };
     ask("select").onchange = (e) => {
@@ -1640,7 +1719,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (el.name === "message") {
       const chat = s.dialogs.current();
       chat.input = el.value;
-      $("[data-act=send]").disabled = !s.demo || chat.waiting || !el.value.trim() || !s.online;
+      $("[data-act=send]").disabled =
+        (!s.demo && !s.remote) || chat.waiting || !el.value.trim() || !s.online;
       return;
     }
     if (el.name === "chatSearch") {
@@ -1724,6 +1804,24 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         render();
         $("[name=message]")?.focus();
         return;
+      case "agent-start":
+        s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid);
+        chat.input = "Запусти выбранную версию поручения";
+        return sendMessage();
+      case "agent-edit":
+        $("[name=message]").focus();
+        return notice("Опишите изменения в сообщении");
+      case "agent-stop":
+        return remoteTask(chat, "agent-cancel");
+      case "agent-approve":
+        return remoteTask(chat, "agent-reply", { action: "approve" });
+      case "agent-confirm":
+        return remoteTask(chat, "agent-reply", {
+          action: "confirm",
+          confirmation: chat.task.result.confirmation,
+        });
+      case "agent-check":
+        return request("agent-check");
       case "send":
         return sendMessage();
       case "latest":

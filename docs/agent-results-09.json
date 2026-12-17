@@ -1,0 +1,2189 @@
+{
+  "baseline": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CANDIDATE",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Title",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Description",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "title",
+          "description",
+          "source",
+          "parameters"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CANDIDATE": "#/$defs/Candidate",
+        "CLARIFY": "#/$defs/Clarify",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Candidate"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "intake": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ROUTE",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "enum": [
+              "generate",
+              "modify",
+              "explain",
+              "action",
+              "copy"
+            ],
+            "title": "Intent",
+            "type": "string"
+          },
+          "complex": {
+            "title": "Complex",
+            "type": "boolean"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Instrument Id"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "complex"
+        ],
+        "title": "Route",
+        "type": "object"
+      },
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CLARIFY": "#/$defs/Clarify",
+        "ROUTE": "#/$defs/Route",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Route"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "plan": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Plan": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "PLAN",
+            "title": "Kind",
+            "type": "string"
+          },
+          "instrument": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Instrument",
+            "type": "string"
+          },
+          "entry": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Entry",
+            "type": "string"
+          },
+          "actions": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Actions",
+            "type": "string"
+          },
+          "repetition": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Repetition",
+            "type": "string"
+          },
+          "exit_rule": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Exit Rule",
+            "type": "string"
+          },
+          "position_scope": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Position Scope",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Parameters",
+            "type": "object"
+          },
+          "subscriptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          },
+          "timers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Timers",
+            "type": "array"
+          },
+          "examples": {
+            "items": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Examples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "instrument",
+          "entry",
+          "actions",
+          "repetition",
+          "exit_rule",
+          "position_scope",
+          "parameters",
+          "subscriptions",
+          "timers",
+          "examples"
+        ],
+        "title": "Plan",
+        "type": "object"
+      },
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CLARIFY": "#/$defs/Clarify",
+        "PLAN": "#/$defs/Plan",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Plan"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "generate": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CANDIDATE",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Title",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Description",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "title",
+          "description",
+          "source",
+          "parameters"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CANDIDATE": "#/$defs/Candidate",
+        "CLARIFY": "#/$defs/Clarify",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Candidate"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "modify": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Change": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "PARAMETER_CHANGE",
+            "title": "Kind",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          },
+          "old": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Old",
+            "type": "object"
+          },
+          "new": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "minProperties": 1,
+            "title": "New",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "version_id",
+          "old",
+          "new"
+        ],
+        "title": "Change",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CLARIFY": "#/$defs/Clarify",
+        "PARAMETER_CHANGE": "#/$defs/Change",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Change"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "fix": {
+    "$defs": {
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Candidate": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CANDIDATE",
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Title",
+            "type": "string"
+          },
+          "description": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Description",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "title": "Source",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "title": "Parameters",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "title",
+          "description",
+          "source",
+          "parameters"
+        ],
+        "title": "Candidate",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "BLOCKED": "#/$defs/Blocked",
+        "CANDIDATE": "#/$defs/Candidate",
+        "CLARIFY": "#/$defs/Clarify",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Candidate"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "action": {
+    "$defs": {
+      "Action": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ACTION_PROPOSAL",
+            "title": "Kind",
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "start",
+              "replace",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "mandate_id": {
+            "format": "uuid",
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "version_id": {
+            "format": "uuid",
+            "title": "Version Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "action",
+          "mandate_id",
+          "version_id"
+        ],
+        "title": "Action",
+        "type": "object"
+      },
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "ACTION_PROPOSAL": "#/$defs/Action",
+        "BLOCKED": "#/$defs/Blocked",
+        "CLARIFY": "#/$defs/Clarify",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Action"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  },
+  "explain": {
+    "$defs": {
+      "Answer": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "ANSWER",
+            "title": "Kind",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Facts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "facts"
+        ],
+        "title": "Answer",
+        "type": "object"
+      },
+      "Blocked": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "BLOCKED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "next_action": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Next Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason",
+          "next_action"
+        ],
+        "title": "Blocked",
+        "type": "object"
+      },
+      "Clarify": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "CLARIFY",
+            "title": "Kind",
+            "type": "string"
+          },
+          "intent": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Intent",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "missing_fields": {
+            "items": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "questions": {
+            "additionalProperties": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "instrument",
+                "side",
+                "order_type",
+                "budget",
+                "quantity",
+                "quantity_unit",
+                "trigger",
+                "reference_price",
+                "repetition",
+                "candle_interval",
+                "position_scope",
+                "initial_stop",
+                "exit_rule",
+                "schedule",
+                "timezone",
+                "target_mandate"
+              ]
+            },
+            "title": "Questions",
+            "type": "object"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "intent",
+          "target",
+          "missing_fields",
+          "questions"
+        ],
+        "title": "Clarify",
+        "type": "object"
+      },
+      "Unsupported": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Message",
+            "type": "string"
+          },
+          "kind": {
+            "const": "UNSUPPORTED",
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason_code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "minimum_amount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum Amount"
+          }
+        },
+        "required": [
+          "message",
+          "kind",
+          "reason_code"
+        ],
+        "title": "Unsupported",
+        "type": "object"
+      }
+    },
+    "discriminator": {
+      "mapping": {
+        "ANSWER": "#/$defs/Answer",
+        "BLOCKED": "#/$defs/Blocked",
+        "CLARIFY": "#/$defs/Clarify",
+        "UNSUPPORTED": "#/$defs/Unsupported"
+      },
+      "propertyName": "kind"
+    },
+    "oneOf": [
+      {
+        "$ref": "#/$defs/Answer"
+      },
+      {
+        "$ref": "#/$defs/Clarify"
+      },
+      {
+        "$ref": "#/$defs/Unsupported"
+      },
+      {
+        "$ref": "#/$defs/Blocked"
+      }
+    ]
+  }
+}

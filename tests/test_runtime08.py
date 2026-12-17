@@ -830,3 +830,174 @@ def test_ydex_unknown_stop(lab):
     price(r, 3270)
     assert r.v.state["review"] and r.v.state["stop_status"] == "UNKNOWN"
     assert b.calls["place_stop_order"] == 2 and b.calls["place_order"] == 2
+
+
+def test_agent_lab(lab):
+    from apps.backend.lab import crossing, simulate
+    from packages.agent.checks import static_check
+    from packages.agent.contracts import Candidate
+
+    source = """from tradeforge import Mandate
+from decimal import Decimal
+class Cross(Mandate):
+    parameters={}
+    state={"sent":{"type":"boolean","default":False}}
+    subscriptions=[{"event":"PRICE_UPDATED"}]
+    def on_price(self,c,q):
+        if not c.state["sent"] and q["price"]>=Decimal("120"):
+            c.sdk.place_order(side="BUY",lots=1,limit_price=Decimal("120"))
+            c.state["sent"]=True
+"""
+    candidate = Candidate(
+        kind="CANDIDATE",
+        title="test",
+        description="test",
+        message="test",
+        source=source,
+        parameters={},
+    )
+    static_check(source)
+
+    def run(script):
+        return simulate(
+            Scenario,
+            ACCOUNTS[0],
+            DEMO,
+            candidate.model_copy(update={"source": script}),
+            crossing(),
+            connect=lab[2].connect,
+        )
+
+    with pytest.raises(Problem, match="Шаг 2"):
+        run(source.replace(">=", ">"))
+    assert run(source)[-1]["units"] == 10
+
+
+def test_agent_complex(lab):
+    from apps.backend.lab import accumulation, simulate
+    from packages.agent.contracts import Candidate
+
+    candidate = Candidate(
+        kind="CANDIDATE",
+        title="test",
+        description="test",
+        message="test",
+        source=Path("examples/accumulate.py").read_text(),
+        parameters={},
+    )
+    trace = simulate(
+        Scenario,
+        ACCOUNTS[0],
+        DEMO,
+        candidate,
+        accumulation(),
+        initial="309",
+        units=30,
+        connect=lab[2].connect,
+    )
+    assert trace[5]["units"] == 90
+    assert trace[-1]["units"] == 30
+
+
+def test_agent_dialog(lab, monkeypatch):
+    from functools import partial
+    from time import sleep
+
+    from fastapi.testclient import TestClient
+
+    from packages.agent import model
+    from packages.agent.contracts import Candidate, Clarify, Plan, Route
+    from packages.agent.provider import Settings
+
+    app = create_app()
+    service = app.state.agent
+    service.provider.status = "READY"
+    service.provider.cfg = Settings(enabled=False)
+    service.lab = partial(service.lab, connect=lab[2].connect)
+    app.state.engine.python.connect = lab[2].connect
+    source = Path("examples/accumulate.py").read_text()
+    candidate = Candidate(
+        kind="CANDIDATE",
+        title="DEMO",
+        description="Наращивание",
+        message="test",
+        source=source,
+        parameters={},
+    )
+    stages = []
+    results = iter(
+        [
+            Clarify(
+                kind="CLARIFY",
+                message="Уточните",
+                intent="generate",
+                target="DEMO",
+                missing_fields=["budget", "position_scope"],
+                questions={"budget": "Бюджет?", "position_scope": "Что продать?"},
+            ),
+            Route(kind="ROUTE", message="test", intent="generate", complex=True),
+            Plan(
+                kind="PLAN",
+                message="Локальный стоп",
+                instrument="DEMO",
+                entry="310",
+                actions="Докупка",
+                repetition="0,5% от исполнения",
+                exit_rule="1% ниже максимума закрытий",
+                position_scope="Только свои",
+                parameters={"budget": 10000},
+                subscriptions=["PRICE_UPDATED", "CANDLE_CLOSED"],
+                timers=[],
+                examples=["311,55"],
+            ),
+            candidate.model_copy(update={"source": "class Invalid("}),
+            candidate,
+        ]
+    )
+
+    async def fake(provider, deps, context, history):
+        stages.append(deps.stage)
+        return next(results)
+
+    monkeypatch.setattr(model, "run_stage", fake)
+    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
+        body = {
+            "text": "При росте на 0,5% докупай, при стопе продай все",
+            "request_id": str(uuid4()),
+            "account_id": ACCOUNTS[0],
+            "instrument_id": DEMO,
+        }
+        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
+
+        def wait(stage):
+            for _ in range(500):
+                row = client.get(path).json()
+                if row["stage"] == stage:
+                    return row
+                if row["stage"] in ("BLOCKED", "FAILED"):
+                    pytest.fail(str(row))
+                sleep(0.025)
+            pytest.fail(str(row))
+
+        wait("WAITING_INPUT")
+        client.post(
+            path + "/reply",
+            json={
+                "action": "answer",
+                "text": "10 000 на покупку от исполнения, только свои, локальный стоп 1% от часовых закрытий, старт 310, без лимита, один шаг при скачке, выход рыночный",
+                "revision": 1,
+                "request_id": str(uuid4()),
+            },
+        )
+        wait("WAITING_PLAN_APPROVAL")
+        assert client.get("/api/v1/mandates").json() == []
+        client.post(
+            path + "/reply", json={"action": "approve", "revision": 2, "request_id": str(uuid4())}
+        )
+        done = wait("DONE")
+        assert stages == ["intake", "intake", "plan", "generate", "fix"]
+        assert done["fixes"] == 1 and done["result"]["object"]["status"] == "READY"
+        assert client.post("/ask", json=body).json() == done
+        cards = client.get("/api/v1/mandates").json()
+        assert len(cards) == 1 and cards[0]["active_version_id"] is None
+        assert not app.state.engine.sdk.objects(cards[0]["id"])

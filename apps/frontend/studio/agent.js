@@ -189,6 +189,38 @@ function comparisonTable(msg, expanded = false) {
 }
 function resultBody(s, msg) {
   const { m, v } = linked(s, msg);
+  if (msg.task) {
+    const t = msg.task,
+      r = t.result,
+      live = msg.id === s.dialogs.current().active;
+    let html = "";
+    if (r.object) {
+      const attrs = 'data-mid="' + r.object.mandate_id + '" data-vid="' + r.object.version_id + '"';
+      html += btn("open-result", "Открыть в Студии", "box", attrs);
+      if (["DRAFT", "READY"].includes(r.object.status)) {
+        html +=
+          btn("open-result", "Посмотреть код", "box", attrs + ' data-section="Код"') +
+          btn("open-result", "Изменить параметры", "box", attrs);
+        if (r.object.status === "READY") html += btn("agent-start", "Подготовить запуск", "box", attrs);
+      }
+    }
+    if (r.source)
+      html += "<details><summary>Непроверенный код</summary><pre>" + esc(r.source) + "</pre></details>";
+    if (!live) return html;
+    if (t.stage === "WAITING_PLAN_APPROVAL")
+      html +=
+        btn("agent-approve", "Согласовать логику", "primary") + btn("agent-edit", "Изменить", "box");
+    if (t.stage === "WAITING_CONFIRMATION")
+      html += btn(
+        "agent-confirm",
+        { start: "Запустить", replace: "Заменить", cancel: "Отменить поручение" }[r.card.action],
+        "primary",
+      );
+    return (
+      html +
+      btn("agent-stop", t.stage.startsWith("WAITING") ? "Отказаться" : "Остановить генерацию", "box")
+    );
+  }
   const enabled = s.demo && !msg.busy && !msg.done;
   const open = m && v ? openButton(m, v) : "";
   const actions = (html) => `<div class="row wrap result-actions">${html}</div>`;
@@ -274,7 +306,11 @@ function resultBody(s, msg) {
 function conversation(s, chat) {
   const { m, v } = linked(s, chat);
   const label = contextLabel(m, v);
-  const status = s.demo ? "Демо-агент" : "Агент не подключён";
+  const status = s.remote
+    ? "TradeForge Agent · Подключён"
+    : s.demo
+      ? "Демо-агент"
+      : "Агент не подключён";
   const header = s.agent
     ? `<div class="conversation-heading row"><div><h2 title="${esc(firstLine(chat))}">${esc(firstLine(chat))}</h2><small>${esc(label)}</small></div><i></i><span class="availability">${status}</span></div>`
     : `<div class="row heading">${ib("side", "back", "Назад к редактору", "mobile-only")}<h2>Агент</h2><i></i>${ib("new-chat", "plus", "Новый диалог", "box")}${ib("expand-agent", "expand", "Развернуть в Агенте", "box")}${ib("side", "panel", "Свернуть", "desktop box")}</div>
@@ -291,16 +327,16 @@ function conversation(s, chat) {
     ? ""
     : `<div class="welcome">${logo}<h1>Чем помочь?</h1><p>Выберите пример или напишите сообщение</p><div class="examples">${examples.map((x, i) => btn("prompt", icon(["menu", "plus", "chat"][i]) + x, "box")).join("")}</div></div>`;
   const disabled = s.broker?.connected
-    ? `<div class="not-connected"><h3>Агент не подключён</h3><p>Поручения T‑Invest создаются и запускаются вручную в Студии.</p></div>`
-    : `<div class="not-connected"><h3>Агент не подключён</h3><p>Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
+    ? `<div class="not-connected"><h3>Агент не подключён</h3><p>Агент временно недоступен. Управление поручениями доступно в Студии.</p></div>`
+    : `<div class="not-connected"><h3>Агент не подключён</h3><p>Агент временно недоступен. Управление поручениями доступно в Студии. Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
   return (
     header +
-    `<div id="chat" class="scroll" data-chat="${chat.id}"><div class="feed">${history || welcome}${chat.waiting ? '<p class="pending">Готовлю ответ…</p>' : ""}${s.demo ? "" : disabled}</div></div>
+    `<div id="chat" class="scroll" data-chat="${chat.id}"><div class="feed">${history || welcome}${chat.waiting && !chat.active ? '<p class="pending">Готовлю ответ…</p>' : ""}${s.demo || s.remote ? "" : disabled}</div></div>
  ${chat.unread ? btn("latest", icon("down") + "Новые ответы", "latest box") : ""}
  <div class="composer"><div class="entrybar">
- <textarea rows="2" name="message" aria-label="Сообщение агенту" placeholder="Сообщение агенту…" ${s.demo ? "" : "disabled"}>${esc(chat.input)}</textarea>
+ <textarea rows="2" name="message" aria-label="Сообщение агенту" placeholder="Сообщение агенту…" ${s.demo || s.remote ? "" : "disabled"}>${esc(chat.input)}</textarea>
  <div class="row">${btn("context", icon("link") + `<span>${esc(label)}</span>`, "scope", `title="${esc(label)}" aria-label="Выбрать контекст"`)}<i></i>
- ${btn("send", icon("send"), "primary icon", 'aria-label="Отправить" title="Отправить (Enter)" ' + (!s.demo || chat.waiting || !chat.input.trim() || !s.online ? "disabled" : ""))}</div></div></div>`
+ ${btn("send", icon("send"), "primary icon", 'aria-label="Отправить" title="Отправить (Enter)" ' + ((!s.demo && !s.remote) || chat.waiting || !chat.input.trim() || !s.online ? "disabled" : ""))}</div></div></div>`
   );
 }
 function agentPage(s, chat) {
@@ -312,4 +348,82 @@ function agentPage(s, chat) {
       ? `<aside class="right detail"><div class="heading row"><h2>Сравнение</h2><i></i>${ib("dismiss-detail", "close", "Закрыть сравнение", "box")}</div><div class="scroll pad"><p>${esc(msg.label)}</p>${comparisonTable(msg, true)}<p>${esc(msg.note)}</p></div></aside>`
       : "")
   );
+}
+
+const taskStages = {
+  INTAKE: "Разбираю запрос",
+  WAITING_INPUT: "Нужно уточнение",
+  PLANNING: "Готовлю план",
+  WAITING_PLAN_APPROVAL: "Согласуйте план",
+  GENERATING: "Создаю класс",
+  VALIDATING: "Проверяю код",
+  TESTING: "Проверяю в Mock",
+  REPAIRING: "Исправляю код",
+  SAVING: "Сохраняю",
+  DONE: "Готово",
+  CANCELLED: "Остановлено",
+  BLOCKED: "Выполнение заблокировано",
+  FAILED: "Ошибка",
+  WAITING_CONFIRMATION: "Требуется подтверждение",
+  MODIFYING: "Сравниваю параметры",
+  PROPOSING: "Готовлю подтверждение",
+  EXPLAINING: "Проверяю факты",
+};
+function taskDetails(r) {
+  const labels = {
+    instrument: "Инструмент",
+    entry: "Вход",
+    actions: "Действия",
+    repetition: "Повторение",
+    exit_rule: "Выход",
+    position_scope: "Позиция",
+    parameters: "Параметры",
+    subscriptions: "Подписки",
+    timers: "Таймеры",
+    examples: "Примеры",
+    environment: "Среда",
+    account: "Счёт",
+    ticker: "Инструмент",
+    name: "Поручение",
+    version: "Версия",
+    source: "Останавливаемая версия",
+    warning: "Важно",
+    orders: "Заявки",
+    status: "Статус",
+    old: "Было",
+    new: "Стало",
+    detail: "Диагностика",
+    code: "Код",
+    action: "Действие",
+    start: "Запуск",
+    replace: "Замена",
+    cancel: "Отмена",
+    lots: "Лоты",
+    minimum_amount: "Минимальная сумма",
+  };
+  function describe(x) {
+    if (x === null || x === undefined) return "";
+    if (Array.isArray(x)) return x.map(describe).join(", ") || "нет";
+    if (typeof x !== "object") return labels[x] || statuses[x] || String(x);
+    return Object.entries(x)
+      .filter(
+        ([k, v]) =>
+          v != null &&
+          ![
+            "id",
+            "mid",
+            "vid",
+            "mandate_id",
+            "version_id",
+            "revision",
+            "fingerprint",
+            "kind",
+            "message",
+            "fields",
+          ].includes(k),
+      )
+      .map(([k, v]) => (labels[k] || k) + " · " + describe(v))
+      .join("\n");
+  }
+  return describe(r.kind === "PLAN" ? r : r.card || r.diagnostic || r.diff || r.object);
 }

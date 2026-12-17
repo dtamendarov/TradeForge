@@ -87,6 +87,7 @@ class Broker:
         self.endpoints = endpoints
         self.database = database
         self.lock = RLock()
+        self.reset_agent = lambda: None
         self.sid = self.live = self.error = None
         self.commands = set()
 
@@ -189,12 +190,14 @@ class Broker:
             self.market.close()
             self.market = MarketService(self.live.sdk)
             Manager(self.live, self.market)
+            self.reset_agent()
             self.sid = str(uuid4())
             self.error = None
             return self.status()
 
     def close(self, reason="DISCONNECT"):
         with self.lock:
+            self.reset_agent()
             (self.live or self.mock).python.shutdown()
             self.market.close()
             self.market = MarketService(self.mock.sdk)
@@ -278,6 +281,7 @@ class Broker:
         if account != engine.db.account:
             if engine.pending or engine.unsettled() or engine.python.runs:
                 raise SDKError("ACTIVE_ACCOUNT")
+            self.reset_agent()
             self.live = engine = self.engine(a, engine.db.profile, account)
             self.market.close()
             self.market = MarketService(engine.sdk)

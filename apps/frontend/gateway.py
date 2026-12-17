@@ -14,6 +14,17 @@ def request(client, command):
     body = command.get("body", {})
     if command.get("sid"):
         client.headers["X-TradeForge-Session"] = command["sid"]
+    if action == "ask":
+        return client.post("/ask", json=body)
+    if action == "agent-check":
+        return client.post("/agent/check")
+    if action in {"agent-get", "agent-reply", "agent-cancel"}:
+        path = f"/agent/tasks/{UUID(body['task_id'])}"
+        if action == "agent-get":
+            return client.get(path)
+        return client.post(
+            path + "/" + action[6:], json={k: v for k, v in body.items() if k != "task_id"}
+        )
     if action in ("account-summary", "account-operations"):
         return client.post("/api/v1/account/" + action.removeprefix("account-"), json=body)
     if action == "market-subscribe":
@@ -106,7 +117,9 @@ def exchange(client, command, seen):
                 result["market_error"] = snapshot.json().get("code")
                 if snapshot.status_code == 503:
                     result["market_status"] = client.get(path + "/status").json()
-        health = client.get("/health").raise_for_status().json()
+        health_response = client.get("/health").raise_for_status()
+        result["agent_status"] = health_response.headers.get("X-TradeForge-Agent")
+        health = health_response.json()
         version = client.get("/version").raise_for_status().json()
         cards = client.get(BASE).raise_for_status().json()
         mid = command.get("mid")

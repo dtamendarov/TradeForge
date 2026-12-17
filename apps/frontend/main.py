@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import streamlit as st
@@ -30,8 +31,10 @@ def receive():
 
 if "seen" not in session:
     session.seen = set()
+    session.agent_key = str(uuid4())
 command = session.pop("pending", None) or {}
 with httpx.Client(base_url=url, timeout=httpx.Timeout(65, connect=3), trust_env=False) as client:
+    client.headers["X-Agent-Session"] = session.agent_key
     data = exchange(client, command, session.seen)
 data.update(template=TEMPLATE, accounts=ACCOUNTS, instruments=INSTRUMENTS, labels=LABELS, url=url)
 palette = (assets / "palette.css").read_text()

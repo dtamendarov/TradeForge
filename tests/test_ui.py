@@ -608,3 +608,44 @@ def test_rt01_upload(page, filename):
     click(page, "Отменить исполнение")
     click(page, "Подтвердить отмену")
     expect(page.locator(".headline")).to_contain_text("Отменена")
+
+
+def test_remote_agent_shared(page):
+    from pathlib import Path
+
+    from apps.frontend.mandates import TEMPLATE
+
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+    )
+    page.goto(STUDIO + "/_stcore/health")
+    page.evaluate(
+        """async ({source,template})=>{
+      const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+      const host=document.createElement("section")
+      document.body.replaceChildren(host)
+      const parentElement=host.attachShadow({mode:"open"})
+      window.calls=[]
+      function deliver(command={},reply){
+        const data={id:command.id,online:true,accounts:["a"],instruments:[],cards:[],agent_status:"READY",
+          version:{version:"test"},health:{adapter:"mock"},events:[],template,reply}
+        module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
+          if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
+          window.calls.push(cmd.action)
+          const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
+          const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
+          queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
+        }})
+      }
+      deliver()
+    }""",
+        {"source": source, "template": TEMPLATE},
+    )
+    box = page.locator("[name=message]")
+    box.fill("Создай поручение")
+    box.press("Enter")
+    click(page, "Агент")
+    click(page, "Согласовать логику")
+    expect(page.locator("#chat")).to_contain_text("Версия сохранена")
+    assert page.evaluate("window.calls") == ["ask", "agent-get", "agent-reply"]

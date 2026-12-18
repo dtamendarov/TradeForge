@@ -366,6 +366,8 @@ def test_shared_budget(chat):
     row = wait(c, path)
     assert row["stage"] == "BLOCKED" and row["result"]["code"] == "LIMIT_REACHED", row
     assert len(f.bodies) == 2
+    assert row["report"]["limit"] == "requests"
+    assert row["report"]["requests"] == 2
 
 
 def test_invalid_sdk():
@@ -448,10 +450,15 @@ def test_redacted_events(chat):
     c.app.state.agent.sink = traces.append
     f.answers = [result("ROUTE", intent="explain", complex=False), result("ANSWER", facts=[])]
     path = "/agent/tasks/" + c.post("/ask", json=request_body("secret_input")).json()["task_id"]
-    assert wait(c, path)["stage"] == "DONE"
+    row = wait(c, path)
+    assert row["stage"] == "DONE"
+    report = row["report"]
+    assert report["tokens"] == 16 and not report["partial"]
+    assert [s["stage"] for s in report["steps"]] == ["INTAKE", "EXPLAINING"]
+    assert all(s["ms"] >= 0 and s["http"] == [200] for s in report["steps"])
     assert {"http", "stage", "run", "state"} <= {r["event"] for r in traces}
     assert all(
-        x not in json.dumps(traces)
+        x not in json.dumps([traces, report])
         for x in ("secret_input", "synthetic", "demo-account-01", "Bearer")
     )
 
@@ -558,3 +565,32 @@ def test_market_purchase_requires_model_code_without_tools(chat):
         assert not payload.get("tools")
         assert payload["messages"][-1]["content"].endswith(body["text"])
     assert not c.get("/api/v1/mandates").json()
+
+
+def test_unlimited_task_report(chat):
+    c, f = chat
+    cfg = c.app.state.agent.provider.cfg
+    cfg.max_requests = cfg.max_tools = cfg.task_seconds = cfg.max_tokens = 0
+    f.answers = [
+        result("ROUTE", intent="explain", complex=False),
+        call("get_balance"),
+        result("ANSWER", facts=["fact-1"]),
+    ]
+    path = "/agent/tasks/" + c.post("/ask", json=request_body("Какой баланс?")).json()["task_id"]
+    row = wait(c, path)
+    assert row["stage"] == "DONE"
+    report = row["report"]
+    assert not any(report["limits"].values())
+    assert report["requests"] == 3 and report["tokens"] == 24
+    assert report["steps"][-1]["tools"] == [{"origin": "model", "name": "get_balance"}]
+    assert report["steps"][0]["tools"][0]["origin"] == "backend"
+
+
+def test_report_missing_usage(chat):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_tokens = 0
+    answer = result("ANSWER", facts=[]).json()
+    del answer["usage"]
+    f.answers = [result("ROUTE", intent="explain", complex=False), httpx.Response(200, json=answer)]
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body("Привет")).json()["task_id"])
+    assert row["report"]["partial"] and row["report"]["tokens"] == 8

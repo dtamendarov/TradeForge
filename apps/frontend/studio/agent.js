@@ -193,7 +193,7 @@ function resultBody(s, msg) {
     const t = msg.task,
       r = t.result,
       live = msg.id === s.dialogs.current().active;
-    let html = "";
+    let html = agentReport(t);
     if (r.object) {
       const attrs = 'data-mid="' + r.object.mandate_id + '" data-vid="' + r.object.version_id + '"';
       html += btn("open-result", "Открыть в Студии", "box", attrs);
@@ -426,4 +426,50 @@ function taskDetails(r) {
       .join("\n");
   }
   return describe(r.kind === "PLAN" ? r : r.card || r.diagnostic || r.diff || r.object);
+}
+
+function agentReport(task) {
+  const r = task.report;
+  if (!r) return "";
+  const number = (n) => n.toLocaleString("ru-RU");
+  const seconds = (ms) => number(ms / 1000) + " с";
+  const limits = { requests: "Запросы", tools: "Инструменты", tokens: "Токены", time: "Время" };
+  const outcomes = {
+    ROUTE: "Выбран маршрут",
+    CLARIFY: "Запрошено уточнение",
+    CANDIDATE: "Получен код",
+    PLAN: "Подготовлен план",
+    ANSWER: "Получен ответ",
+    ACTION_PROPOSAL: "Предложено действие",
+    PARAMETER_CHANGE: "Предложены изменения",
+    BLOCKED: "Выполнение заблокировано",
+    UNSUPPORTED: "Операция недоступна",
+  };
+  const modelCalls = r.steps.flatMap((step) => step.tools).filter((t) => t.origin === "model").length;
+  const rows = r.steps.map((step) => {
+    const details = [
+      step.outcome && (outcomes[step.outcome] || step.outcome),
+      step.http.length && step.http.map((n) => (n ? "HTTP " + n : "Ошибка соединения")).join(", "),
+      step.input != null && `Токены · вход ${number(step.input)} · выход ${number(step.output)}`,
+      ...step.tools.map((t) => (t.origin === "model" ? "Модель" : "Backend") + " · " + t.name),
+      step.code,
+    ].filter(Boolean);
+    return `<li><div class="row"><b>${esc(taskStages[step.stage] || step.stage)}</b><i></i>${seconds(step.ms)}</div>
+      ${details.map((x) => `<div>${esc(x)}</div>`).join("")}</li>`;
+  });
+  const enabled = Object.entries(r.limits).filter(([, value]) => value);
+  const ceiling = enabled.length
+    ? "Лимиты задачи · " + enabled.map(([k, v]) => limits[k] + " " + number(v) + (k === "time" ? " с" : "")).join(" · ")
+    : "Суммарные лимиты задачи отключены";
+  return `<details class="agent-report">
+    <summary>Отчёт агента · ${seconds(r.ms)}</summary>
+    <div>${esc(r.model)} · ${esc(taskStages[task.stage] || task.stage)}</div>
+    <div>Запросов к модели · ${r.requests} · Исправлений · ${task.fixes}</div>
+    <div>Вызовы инструментов · модель ${modelCalls} · Backend ${r.tools - modelCalls}</div>
+    <div>Токены · ${r.partial && !r.tokens ? "нет данных" : number(r.tokens) + (r.partial ? " (неполные данные)" : "")}</div>
+    <div>${esc(ceiling)}</div>
+    ${r.limit ? `<strong>Достигнут лимит · ${esc(limits[r.limit])}</strong>` : ""}
+    <ol>${rows.join("")}</ol>
+    <small>Время обработки без ожидания вашего ответа</small>
+  </details>`;
 }

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pydantic import ConfigDict, create_model
 from pydantic_ai import Agent, PromptedOutput, RunContext, Tool, UsageLimits
-from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
 
 from .context import Bundle, Failure
 from .contracts import output
@@ -61,12 +61,9 @@ def tool(name):
         deps = ctx.deps
         b = deps.budget
         b.check()
-        if name not in TOOLS[deps.stage] or b.tools >= b.cfg.max_tools:
-            b.error = "LIMIT_REACHED"
-            raise Failure(b.error)
-        b.tools += 1
-        ref = f"fact-{b.tools}"
-        b.emit("tool", name=name)
+        if name not in TOOLS[deps.stage]:
+            raise Failure("FORBIDDEN_TOOL")
+        b.use_tool(name, origin="model")
         try:
             result = await asyncio.to_thread(deps.read, name, query[:128])
         except Failure:
@@ -75,6 +72,7 @@ def tool(name):
             return {"error": "DATA_UNAVAILABLE"}
         if "error" in result:
             return result
+        ref = f"fact-{len(deps.facts) + 1}"
         deps.facts[ref] = name
         return {"ref": ref, **result}
 
@@ -173,7 +171,7 @@ async def run_stage(provider, deps, context, history):
         retries=0 if baseline else 1,
     )
     settings = {
-        "max_tokens": min(cfg.max_output_tokens, cfg.max_tokens - b.tokens),
+        "max_tokens": cfg.max_output_tokens,
         "timeout": cfg.timeout_seconds,
     }
     if purchase and provider.name.startswith("qwen3.6"):
@@ -192,7 +190,6 @@ async def run_stage(provider, deps, context, history):
             f"Контекст и уточнения\n{json.dumps(facts, ensure_ascii=False, default=str)}"
             f"\n\nЗапрос пользователя\n{context['request']}"
         )
-    start_tokens = b.tokens
     marker = active.set(b)
     try:
         result = await agent.run(
@@ -200,20 +197,21 @@ async def run_stage(provider, deps, context, history):
             deps=deps,
             message_history=history,
             usage_limits=UsageLimits(
-                request_limit=1 if baseline else cfg.max_requests - b.requests,
-                tool_calls_limit=cfg.max_tools - b.tools,
-                total_tokens_limit=cfg.max_tokens - b.tokens,
+                request_limit=1
+                if baseline
+                else (cfg.max_requests - b.requests if cfg.max_requests else None),
+                tool_calls_limit=cfg.max_tools - b.tools if cfg.max_tools else None,
+                total_tokens_limit=cfg.max_tokens - b.tokens if cfg.max_tokens else None,
             ),
             model_settings=settings,
             event_stream_handler=stream if provider.stream and not baseline else None,
         )
         usage = result.usage
-        if provider.stream and not baseline and usage.input_tokens and usage.output_tokens:
-            b.tokens = start_tokens + usage.input_tokens + usage.output_tokens
-            b.emit("tokens", source="provider", tokens=b.tokens)
+        b.tokens += usage.input_tokens + usage.output_tokens
         b.emit(
             "run",
             requests=usage.requests,
+            unmeasured=usage.unmeasured_requests,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens,
         )
@@ -225,8 +223,11 @@ async def run_stage(provider, deps, context, history):
                 source = source.split("\n", 1)[1][:-3].strip()
             return market_purchase(purchase["ticker"], purchase["lots"], source)
         return result.output.result
+    except OutputTokenLimitExceeded as exc:
+        raise Failure("OUTPUT_TOKEN_LIMIT") from exc
     except UsageLimitExceeded as exc:
-        raise Failure("LIMIT_REACHED") from exc
+        reason = str(exc).lower()
+        b.limit("tokens" if "token" in reason else "tools" if "tool" in reason else "requests")
     except Exception as exc:
         raise Failure(b.error or "INVALID_RESPONSE") from exc
     finally:

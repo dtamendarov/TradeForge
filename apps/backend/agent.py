@@ -16,6 +16,7 @@ from packages.agent.context import Bundle, Failure, digest
 from packages.agent.contracts import Candidate, Text
 from packages.agent.provider import Budget, Provider
 from packages.agent.purchase import PURCHASE
+from packages.agent.report import Report
 from packages.domain.mandates import Problem
 
 from .agent_access import Access, now
@@ -146,6 +147,7 @@ class Task:
         self.revision = 1
         self.fixes = 0
         self.b = Budget(svc.provider.cfg, self.emit)
+        self.report = Report(svc.provider.name, self.b.cfg)
         self.replies = {}
         self.result = {}
         self.history = []
@@ -179,7 +181,12 @@ class Task:
             "at": now().isoformat(),
         }
 
+    def enter(self, stage):
+        self.stage = stage
+        self.report.begin(stage)
+
     def emit(self, event, **fields):
+        self.report.record(event, fields)
         try:
             self.svc.sink(
                 self.info
@@ -204,11 +211,13 @@ class Task:
             "fixes": self.fixes,
             "configuration": self.bundle.id,
             "result": self.result,
+            "report": self.report.view(self.b),
         }
 
     def finish(self, stage, **result):
         if self.stage == "CANCELLED":
             return
+        self.report.end(result.get("code") or (result.get("diagnostic") or {}).get("code"))
         self.stage = stage
         self.result = result
         self.emit(
@@ -227,7 +236,7 @@ class Task:
             self.finish("CANCELLED", message="Генерация остановлена")
 
     def start(self, stage):
-        self.stage = STAGES[stage]
+        self.enter(STAGES[stage])
         self.result = {}
         self.job = asyncio.create_task(self.run(stage))
 
@@ -235,9 +244,10 @@ class Task:
         start = monotonic()
         self.b.deadline = start + self.b.seconds
         try:
-            async with asyncio.timeout(self.b.seconds):
+            async with asyncio.timeout(self.b.seconds if self.b.cfg.task_seconds else None):
                 await self.loop(stage)
         except TimeoutError:
+            self.report.limit = "time"
             self.finish("BLOCKED", code="LIMIT_REACHED", step=self.stage)
         except (Problem, Failure) as exc:
             code = getattr(exc, "code", str(exc))
@@ -255,6 +265,7 @@ class Task:
                 else "BLOCKED",
                 code=code,
                 message={
+                    "OUTPUT_TOKEN_LIMIT": "Модель исчерпала длину одного ответа. Код не сохранён.",
                     "INVALID_RESPONSE": "Не удалось разобрать ответ модели. Повторите запрос.",
                     "MODEL_REQUEST_REJECTED": "Сервер модели отклонил запрос. Попробуйте новый диалог.",
                 }.get(code),
@@ -265,15 +276,15 @@ class Task:
         finally:
             self.b.seconds -= monotonic() - start
 
+    async def read_fact(self, name):
+        self.b.use_tool(name)
+        return await asyncio.to_thread(self.access.read, name, "", self.bundle)
+
     async def choose_instrument(self, query):
         a = self.access
         rows = []
         if query:
-            self.b.check()
-            if self.b.tools >= self.b.cfg.max_tools:
-                raise Failure("LIMIT_REACHED")
-            self.b.tools += 1
-            self.emit("tool", name="search_instruments")
+            self.b.use_tool("search_instruments")
             iid, rows = await asyncio.to_thread(a.resolve_instrument, query)
             self.b.check()
             if iid:
@@ -309,10 +320,8 @@ class Task:
             and not self.context["answers"]
             and LIST_REQUEST.fullmatch(" ".join(self.ask.text.split()))
         ):
-            self.stage = "EXPLAINING"
-            self.b.check()
-            self.b.tools += 1
-            self.emit("tool", name="list_mandates")
+            self.enter("EXPLAINING")
+            self.b.use_tool("list_mandates")
             items = await asyncio.to_thread(a.mandate_list)
             self.b.check()
             with a.scope():
@@ -354,12 +363,8 @@ class Task:
             elif not await self.choose_instrument(query):
                 return
         if stage == "intake" and a.iid and not self.ask.mandate_id:
-            self.context["instrument"] = await asyncio.to_thread(
-                a.read, "get_instrument", "", self.bundle
-            )
-            self.context["capabilities"] = await asyncio.to_thread(
-                a.read, "get_capabilities", "", self.bundle
-            )
+            self.context["instrument"] = await self.read_fact("get_instrument")
+            self.context["capabilities"] = await self.read_fact("get_capabilities")
         profile, steps, options = scenario(self.ask.text, self.context["answers"])
         if purchase:
             instrument = self.context["instrument"]["data"]
@@ -406,7 +411,7 @@ class Task:
         self.info["scenario"] = profile
         while True:
             self.b.check()
-            self.stage = STAGES[stage]
+            self.enter(STAGES[stage])
             self.emit("stage", module=stage, module_hash=self.bundle.hashes[stage])
             with a.scope():
                 pass
@@ -426,6 +431,7 @@ class Task:
             self.b.check()
             with a.scope() as (_, m, v):
                 pass
+            self.emit("outcome", kind=obj.kind)
             data = obj.model_dump(mode="json")
             modify = False
             if obj.kind == "CANDIDATE" and stage == "baseline" and not a.iid:
@@ -455,19 +461,15 @@ class Task:
                     if stage == "copy" and obj.instrument_id in a.allowed:
                         a.iid = obj.instrument_id
                     if obj.instrument_id and obj.instrument_id != a.iid:
-                        current = await asyncio.to_thread(a.read, "get_instrument", "", self.bundle)
+                        current = await self.read_fact("get_instrument")
                         if obj.instrument_id.casefold() not in {
                             str(current["data"].get(k, "")).casefold() for k in ("name", "ticker")
                         }:
                             await self.choose_instrument("")
                             return
                     self.context["instrument_id"] = a.iid
-                    self.context["instrument"] = await asyncio.to_thread(
-                        a.read, "get_instrument", "", self.bundle
-                    )
-                    self.context["capabilities"] = await asyncio.to_thread(
-                        a.read, "get_capabilities", "", self.bundle
-                    )
+                    self.context["instrument"] = await self.read_fact("get_instrument")
+                    self.context["capabilities"] = await self.read_fact("get_capabilities")
                     if stage == "copy":
                         if not m or m.executor != "python":
                             raise Failure("SELECT_MANDATE")
@@ -550,7 +552,7 @@ class Task:
             if obj.kind != "CANDIDATE":
                 self.finish("BLOCKED" if obj.kind == "BLOCKED" else "DONE", **data)
                 return
-            self.stage = "VALIDATING"
+            self.enter("VALIDATING")
             artifact = digest(obj.source)
             if artifact in self.seen:
                 self.finish(
@@ -565,7 +567,7 @@ class Task:
                 self.emit("validation", artifact=artifact)
                 await asyncio.to_thread(static_check, obj.source)
                 body, lot = await asyncio.to_thread(a.prepare, obj)
-                self.stage = "TESTING"
+                self.enter("TESTING")
                 covered = purchase is not None or (
                     profile != "smoke"
                     and not modify
@@ -585,6 +587,7 @@ class Task:
             except Problem as exc:
                 if exc.code in ("RUNTIME_UNAVAILABLE", "STORAGE_UNAVAILABLE"):
                     raise
+                self.report.end(exc.code)
                 diag = {"code": exc.code, "detail": str(exc)[:500], "fields": exc.details}
                 if (
                     mode != "agent_v3"
@@ -607,7 +610,7 @@ class Task:
 
     def persist(self, body, params, modify, covered, *, units=None):
         self.b.check()
-        self.stage = "SAVING"
+        self.enter("SAVING")
         self.info["coverage"] = "scenario" if covered else "manual_review"
         receipt = self.info | {
             "operation": operation(self.owner, self.ask),
@@ -785,6 +788,7 @@ def register_agent(app, broker, lab):
                 stage = "intake"
             else:
                 raise HTTPException(409)
+            t.history = []  # Answers and the approved plan are already included in context.
             t.start(stage)
             response.status_code = 202
         t.replies[body.request_id] = body

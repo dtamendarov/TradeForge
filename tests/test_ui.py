@@ -635,6 +635,9 @@ def test_remote_agent_shared(page):
           window.calls.push(cmd.action)
           const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
           const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
+          task.report={model:"test",requests:1,tools:1,tokens:8,ms:1234,limits:{tokens:0},
+            steps:[{stage:"INTAKE",ms:1234,input:5,output:3,http:[200],outcome:"ROUTE",
+              tools:[{origin:"backend",name:"search_instruments"}]}]}
           queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
         }})
       }
@@ -648,4 +651,10 @@ def test_remote_agent_shared(page):
     click(page, "Агент")
     click(page, "Согласовать логику")
     expect(page.locator("#chat")).to_contain_text("Версия сохранена")
+    report = page.locator("#chat .agent-report").last
+    report.locator("summary").click()
+    expect(report.locator("ol")).to_be_visible()
+    expect(report).to_contain_text("Backend · search_instruments")
+    expect(report).to_contain_text("вход 5 · выход 3")
+    expect(report).to_contain_text("Суммарные лимиты задачи отключены")
     assert page.evaluate("window.calls") == ["ask", "agent-get", "agent-reply"]

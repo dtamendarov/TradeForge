@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from time import monotonic
 
 import httpx
-from pydantic import BaseModel, Field, PositiveInt, SecretStr
+from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, SecretStr
 
 from .context import MODES, ROOT, Failure
 
@@ -20,10 +20,10 @@ class Settings(BaseModel):
     max_output_tokens: PositiveInt = 8192
     temperature: float | None = Field(default=None, ge=0, le=2)
     mode: str = "agent_v3"
-    max_requests: PositiveInt = 16
-    max_tools: PositiveInt = 32
-    max_tokens: PositiveInt = 80000
-    task_seconds: PositiveInt = 300
+    max_requests: NonNegativeInt = 16
+    max_tools: NonNegativeInt = 32
+    max_tokens: NonNegativeInt = 80000
+    task_seconds: NonNegativeInt = 300
     max_fixes: int = Field(default=3, ge=0, le=3)
 
     @classmethod
@@ -68,15 +68,30 @@ class Budget:
             update={"token": SecretStr(""), "base_url": "", "verified_http_url": ""}
         )
         self.requests = self.tools = self.tokens = 0
-        self.seconds = cfg.task_seconds
+        self.seconds = cfg.task_seconds or float("inf")
         self.deadline = monotonic() + self.seconds
         self.emit = emit
         self.error = None
 
     def check(self):
-        if self.error or monotonic() >= self.deadline or self.tokens >= self.cfg.max_tokens:
-            self.error = self.error or "LIMIT_REACHED"
+        if self.error:
             raise Failure(self.error)
+        if monotonic() >= self.deadline:
+            self.limit("time")
+        if self.cfg.max_tokens and self.tokens >= self.cfg.max_tokens:
+            self.limit("tokens")
+
+    def limit(self, resource):
+        self.emit("limit", resource=resource)
+        self.error = "LIMIT_REACHED"
+        raise Failure(self.error)
+
+    def use_tool(self, name, *, origin="backend"):
+        self.check()
+        if self.cfg.max_tools and self.tools >= self.cfg.max_tools:
+            self.limit("tools")
+        self.tools += 1
+        self.emit("tool", name=name, origin=origin)
 
 
 active = ContextVar("agent_budget", default=None)
@@ -89,9 +104,8 @@ class Client(httpx.AsyncClient):
         kwargs["follow_redirects"] = False
         for attempt in range(1 if cfg.mode == "baseline" else 2):
             b.check()
-            if b.requests >= cfg.max_requests or b.tokens + len(request.content) >= cfg.max_tokens:
-                b.error = "LIMIT_REACHED"
-                raise Failure(b.error)
+            if cfg.max_requests and b.requests >= cfg.max_requests:
+                b.limit("requests")
             b.requests += 1
             start = monotonic()
             delay = 0.2
@@ -99,23 +113,8 @@ class Client(httpx.AsyncClient):
                 async with asyncio.timeout(min(cfg.timeout_seconds, b.deadline - start)):
                     response = await super().send(request, **kwargs)
                     code = response.status_code
-                    if not kwargs.get("stream") or "event-stream" not in response.headers.get(
-                        "content-type", ""
-                    ):
+                    if "event-stream" not in response.headers.get("content-type", ""):
                         await response.aread()
-                        try:
-                            usage = response.json().get("usage") or {}
-                        except (ValueError, AttributeError):
-                            usage = {}
-                        n = usage.get("total_tokens")
-                        b.tokens += (
-                            n
-                            if isinstance(n, int) and n > 0
-                            else len(request.content) + len(response.content)
-                        )
-                        b.emit("tokens", source="provider" if n else "estimate", tokens=b.tokens)
-                    elif code == 200:
-                        b.tokens += len(request.content) + cfg.max_output_tokens
                     b.emit("http", attempt=b.requests, status=code, duration=monotonic() - start)
                     if code in (400, 422):
                         b.error = "MODEL_REQUEST_REJECTED"

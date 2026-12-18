@@ -1962,3 +1962,32 @@ dialog:has(#history) {
 .operation-status[data-status="CANCELLED"] { color: var(--error); }
 .operation-status[data-status="PARTIALLY_FILLED"] { color: var(--warning); }
 .operation-status[data-status="IN_PROGRESS"] { color: var(--link); }
+
+.bubble .agent-report {
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.agent-report summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--link);
+}
+.agent-report[open] summary {
+  margin-bottom: 8px;
+}
+.agent-report ol {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-report li {
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.agent-report b {
+  color: var(--text);
+}

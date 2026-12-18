@@ -15,6 +15,7 @@ from packages.agent.checks import static_check
 from packages.agent.context import Bundle, Failure, digest
 from packages.agent.contracts import Candidate, Text
 from packages.agent.provider import Budget, Provider
+from packages.agent.purchase import PURCHASE, market_purchase
 from packages.domain.mandates import Problem
 
 from .agent_access import Access, now
@@ -323,7 +324,13 @@ class Task:
                     at=now().isoformat(),
                 )
             return
-        if (
+        purchase = None
+        if stage == "intake" and mode == "agent_v3" and not self.ask.mandate_id:
+            purchase = PURCHASE.fullmatch(" ".join(self.ask.text.split()))
+        if purchase and not self.context["answers"]:
+            if not await self.choose_instrument(purchase["share"].strip('«»"')):
+                return
+        elif (
             stage == "intake"
             and not self.context["answers"]
             and not self.ask.mandate_id
@@ -354,6 +361,49 @@ class Task:
                 a.read, "get_capabilities", "", self.bundle
             )
         profile, steps, options = scenario(self.ask.text, self.context["answers"])
+        direct = None
+        if purchase:
+            instrument = self.context["instrument"]["data"]
+            lot_size = instrument["lot_size"]
+            count = int(purchase["count"])
+            if not lot_size or count % lot_size:
+                self.finish(
+                    "BLOCKED",
+                    code="INVALID_LOT_SIZE",
+                    message=(
+                        f"В одном лоте {instrument['ticker']} — {lot_size} шт. "
+                        "Укажите количество акций, кратное размеру лота."
+                        if lot_size
+                        else "Не удалось определить размер лота."
+                    ),
+                )
+                return
+            if (
+                not instrument.get("can_buy")
+                or not instrument.get("market_available")
+                or "MARKET" not in self.context["capabilities"]["data"]["order_types"]
+            ):
+                self.finish(
+                    "BLOCKED",
+                    code="MARKET_UNAVAILABLE",
+                    message=f"Рыночная покупка {instrument['ticker']} сейчас недоступна у брокера.",
+                )
+                return
+            lots = count // lot_size
+            direct = market_purchase(instrument["ticker"], lots)
+            expected = [("BUY", lots, "MARKET", None)]
+            profile, steps, options = (
+                "market_purchase",
+                [
+                    ("timer", 1, expected),
+                    ("timer", 2, expected),
+                    ("fill", (0, lots, "118"), expected),
+                    ("timer", 6, expected),
+                ],
+                {},
+            )
+            stage = "generate"
+            self.info["generator"] = "market_purchase"
         self.info["scenario"] = profile
         while True:
             self.b.check()
@@ -373,7 +423,9 @@ class Task:
                 str(self.id),
                 str(self.ask.request_id),
             )
-            obj = await run_stage(self.svc.provider, deps, a.clean(self.context), self.history)
+            obj = direct or await run_stage(
+                self.svc.provider, deps, a.clean(self.context), self.history
+            )
             self.b.check()
             with a.scope() as (_, m, v):
                 pass
@@ -517,13 +569,17 @@ class Task:
                 await asyncio.to_thread(static_check, obj.source)
                 body, lot = await asyncio.to_thread(a.prepare, obj)
                 self.stage = "TESTING"
-                covered = (
+                covered = direct is not None or (
                     profile != "smoke"
                     and not modify
                     and lot == 10
                     and bool(self.context.get("plan"))
                 )
-                await asyncio.to_thread(self.svc.lab, obj, steps, lot=lot, **options)
+                if direct and lot != lot_size:
+                    raise Failure("LOT_SIZE_CHANGED")
+                trace = await asyncio.to_thread(self.svc.lab, obj, steps, lot=lot, **options)
+                if direct and (trace[-1]["units"] != count or trace[-1]["status"] != "COMPLETED"):
+                    raise Problem("BEHAVIOR_MISMATCH", "Не подтверждено исполнение разовой покупки")
             except Problem as exc:
                 if exc.code in ("RUNTIME_UNAVAILABLE", "STORAGE_UNAVAILABLE"):
                     raise
@@ -531,6 +587,7 @@ class Task:
                 if (
                     mode != "agent_v3"
                     or self.fixes >= self.b.cfg.max_fixes
+                    or direct is not None
                     or modify
                     or obj.message == "Копия"
                 ):
@@ -544,10 +601,10 @@ class Task:
             self.info.update(
                 artifact=artifact, plan=digest(json.dumps(self.context.get("plan"), sort_keys=True))
             )
-            self.persist(body, obj.parameters, modify, covered)
+            self.persist(body, obj.parameters, modify, covered, units=count if direct else None)
             return
 
-    def persist(self, body, params, modify, covered):
+    def persist(self, body, params, modify, covered, *, units=None):
         self.b.check()
         self.stage = "SAVING"
         self.info["coverage"] = "scenario" if covered else "manual_review"
@@ -557,14 +614,19 @@ class Task:
             "fixes": self.fixes,
         }
         ref = self.access.save(body, params, receipt, modify, covered)
+        if units is not None:
+            state = "Версия готова" if ref["status"] == "READY" else "Черновик требует проверки"
+            message = (
+                f"{ref['name']} · {units} шт. · лотов {params['lots']}. "
+                f"{state}. Поручение не запущено, заявка не отправлена."
+            )
+        elif covered:
+            message = "Версия сохранена. Пройден открытый сценарий. Локальная защита зависит от работы платформы."
+        else:
+            message = "Версия сохранена. Требуется ручная проверка условий."
         self.finish(
             "DONE",
-            message="Версия сохранена. "
-            + (
-                "Пройден открытый сценарий. Локальная защита зависит от работы платформы."
-                if covered
-                else "Требуется ручная проверка условий."
-            ),
+            message=message,
             object=ref,
             diff=getattr(self, "diff", None),
         )

@@ -1001,3 +1001,46 @@ def test_agent_dialog(lab, monkeypatch):
         cards = client.get("/api/v1/mandates").json()
         assert len(cards) == 1 and cards[0]["active_version_id"] is None
         assert not app.state.engine.sdk.objects(cards[0]["id"])
+
+
+@pytest.mark.parametrize(("lot_size", "units"), [(1, 1), (10, 20)])
+def test_agent_market_purchase(lab, lot_size, units):
+    from functools import partial
+    from time import sleep
+
+    from fastapi.testclient import TestClient
+
+    from packages.agent.provider import Settings
+
+    app = create_app()
+    service = app.state.agent
+    service.provider.status = "READY"
+    service.provider.cfg = Settings(enabled=False)
+    service.lab = partial(service.lab, connect=lab[2].connect)
+    app.state.engine.python.connect = lab[2].connect
+    adapter = app.state.engine.sdk._adapter
+    adapter._instruments[DEMO] = adapter._instruments[DEMO].model_copy(
+        update={"name": "Яндекс", "ticker": "YDEX", "lot_size": lot_size}
+    )
+    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
+        body = {
+            "text": "Сделай поручение на покупку 1 акции Яндекс по рыночной цене"
+            if units == 1
+            else "Купи 20 акций YDEX по рыночной цене",
+            "request_id": str(uuid4()),
+            "account_id": ACCOUNTS[0],
+        }
+        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
+        for _ in range(500):
+            row = client.get(path).json()
+            if row["stage"] in ("DONE", "BLOCKED", "FAILED", "WAITING_INPUT"):
+                break
+            sleep(0.025)
+        assert row["stage"] == "DONE", str(row["result"])
+        obj = row["result"]["object"]
+        assert obj["status"] == "READY" and obj["parameters"] == {"lots": units // lot_size}, row
+        assert f"{units} шт." in row["result"]["message"]
+        assert "YDEX" in obj["name"]
+        assert not adapter._orders
+        assert client.post("/ask", json=body).json()["result"]["object"] == obj
+        assert len(client.get("/api/v1/mandates").json()) == 1

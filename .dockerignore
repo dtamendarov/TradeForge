@@ -17,3 +17,5 @@
 !docs/trading-sdk-07.md
 !infrastructure/analysis/package*.json
 !examples/observer.py
+
+!examples/market_purchase.py

@@ -167,11 +167,18 @@ async def run_stage(provider, deps, context, history):
         async for event in events:
             b.check()
 
+    prompt = json.dumps(context, ensure_ascii=False, default=str)
+    if not baseline and context.get("request"):
+        facts = {k: v for k, v in context.items() if k != "request"}
+        prompt = (
+            f"Контекст и уточнения\n{json.dumps(facts, ensure_ascii=False, default=str)}"
+            f"\n\nЗапрос пользователя\n{context['request']}"
+        )
     start_tokens = b.tokens
     marker = active.set(b)
     try:
         result = await agent.run(
-            json.dumps(context, ensure_ascii=False, default=str),
+            prompt,
             deps=deps,
             message_history=history,
             usage_limits=UsageLimits(

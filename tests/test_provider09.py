@@ -507,7 +507,7 @@ def test_resolve_share_before_generation(chat):
         result("BLOCKED", reason="test", next_action="test"),
     ]
     body = request_body(
-        "Сделай поручение на покупку 1 акции Яндекс по рыночной цене", instrument_id=None
+        "Сделай поручение на покупку 1 акции Яндекс по рыночной цене при росте", instrument_id=None
     )
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
     assert row["result"].get("reason") == "test", row
@@ -515,12 +515,13 @@ def test_resolve_share_before_generation(chat):
     for payload in f.bodies:
         assert iid in payload["messages"][-1]["content"]
     assert "YDEX" in f.bodies[-1]["messages"][-1]["content"]
+    assert f.bodies[-1]["messages"][-1]["content"].endswith(body["text"])
     assert not c.get("/api/v1/mandates").json()
 
 
 def test_choose_share_by_number(chat):
     c, f = chat
-    body = request_body("Купи 1 акции компания по рыночной цене", instrument_id=None)
+    body = request_body("Купи 1 акцию компания по рыночной цене при росте", instrument_id=None)
     path = "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"]
     row = wait(c, path)
     assert row["stage"] == "WAITING_INPUT" and "DEMO2" in row["result"]["questions"]["instrument"]
@@ -535,3 +536,11 @@ def test_choose_share_by_number(chat):
     )
     assert wait(c, path)["result"].get("reason") == "test"
     assert "demo-equity-02" in f.bodies[-1]["messages"][-1]["content"]
+
+
+def test_market_purchase_does_not_round_to_lot(chat):
+    c, f = chat
+    body = request_body("Купи 1 акцию DEMO по рыночной цене", instrument_id="demo-equity-02")
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "BLOCKED" and row["result"]["code"] == "INVALID_LOT_SIZE"
+    assert not f.bodies and not c.get("/api/v1/mandates").json()

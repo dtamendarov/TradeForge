@@ -30,7 +30,7 @@ class Bundle:
         try:
             self.files = {
                 name: (root / "packages/agent/prompts" / (name + ".md")).read_text(encoding="utf8")
-                for name in (*ROUTES, "system")
+                for name in (*ROUTES, "system", "market_purchase")
             }
             if not all(s.strip() for s in self.files.values()):
                 raise Failure("CONFIGURATION_ERROR")

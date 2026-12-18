@@ -15,7 +15,7 @@ from packages.agent.checks import static_check
 from packages.agent.context import Bundle, Failure, digest
 from packages.agent.contracts import Candidate, Text
 from packages.agent.provider import Budget, Provider
-from packages.agent.purchase import PURCHASE, market_purchase
+from packages.agent.purchase import PURCHASE
 from packages.domain.mandates import Problem
 
 from .agent_access import Access, now
@@ -361,7 +361,6 @@ class Task:
                 a.read, "get_capabilities", "", self.bundle
             )
         profile, steps, options = scenario(self.ask.text, self.context["answers"])
-        direct = None
         if purchase:
             instrument = self.context["instrument"]["data"]
             lot_size = instrument["lot_size"]
@@ -390,7 +389,7 @@ class Task:
                 )
                 return
             lots = count // lot_size
-            direct = market_purchase(instrument["ticker"], lots)
+            self.context["market_purchase"] = {"ticker": instrument["ticker"], "lots": lots}
             expected = [("BUY", lots, "MARKET", None)]
             profile, steps, options = (
                 "market_purchase",
@@ -403,7 +402,7 @@ class Task:
                 {},
             )
             stage = "generate"
-            self.info["generator"] = "market_purchase"
+            self.info["generator"] = "model"
         self.info["scenario"] = profile
         while True:
             self.b.check()
@@ -423,9 +422,7 @@ class Task:
                 str(self.id),
                 str(self.ask.request_id),
             )
-            obj = direct or await run_stage(
-                self.svc.provider, deps, a.clean(self.context), self.history
-            )
+            obj = await run_stage(self.svc.provider, deps, a.clean(self.context), self.history)
             self.b.check()
             with a.scope() as (_, m, v):
                 pass
@@ -569,17 +566,22 @@ class Task:
                 await asyncio.to_thread(static_check, obj.source)
                 body, lot = await asyncio.to_thread(a.prepare, obj)
                 self.stage = "TESTING"
-                covered = direct is not None or (
+                covered = purchase is not None or (
                     profile != "smoke"
                     and not modify
                     and lot == 10
                     and bool(self.context.get("plan"))
                 )
-                if direct and lot != lot_size:
+                if purchase and lot != lot_size:
                     raise Failure("LOT_SIZE_CHANGED")
                 trace = await asyncio.to_thread(self.svc.lab, obj, steps, lot=lot, **options)
-                if direct and (trace[-1]["units"] != count or trace[-1]["status"] != "COMPLETED"):
-                    raise Problem("BEHAVIOR_MISMATCH", "Не подтверждено исполнение разовой покупки")
+                if purchase and (trace[-1]["units"] != count or trace[-1]["status"] != "COMPLETED"):
+                    raise Problem(
+                        "BEHAVIOR_MISMATCH",
+                        f"После исполнения ожидалось {count} шт. и COMPLETED, получено "
+                        f"{trace[-1]['units']} шт. и {trace[-1]['status']}. "
+                        "Проверьте повторный вызов finish после сверки в on_trade.",
+                    )
             except Problem as exc:
                 if exc.code in ("RUNTIME_UNAVAILABLE", "STORAGE_UNAVAILABLE"):
                     raise
@@ -587,7 +589,6 @@ class Task:
                 if (
                     mode != "agent_v3"
                     or self.fixes >= self.b.cfg.max_fixes
-                    or direct is not None
                     or modify
                     or obj.message == "Копия"
                 ):
@@ -601,7 +602,7 @@ class Task:
             self.info.update(
                 artifact=artifact, plan=digest(json.dumps(self.context.get("plan"), sort_keys=True))
             )
-            self.persist(body, obj.parameters, modify, covered, units=count if direct else None)
+            self.persist(body, obj.parameters, modify, covered, units=count if purchase else None)
             return
 
     def persist(self, body, params, modify, covered, *, units=None):

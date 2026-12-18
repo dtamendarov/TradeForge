@@ -544,3 +544,17 @@ def test_market_purchase_does_not_round_to_lot(chat):
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
     assert row["stage"] == "BLOCKED" and row["result"]["code"] == "INVALID_LOT_SIZE"
     assert not f.bodies and not c.get("/api/v1/mandates").json()
+
+
+def test_market_purchase_requires_model_code_without_tools(chat):
+    c, f = chat
+    body = request_body("Купи 10 акций DEMO по рыночной цене", instrument_id=None)
+    f.answers = [response("class Invalid("), response("class Invalid(")]
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "FAILED" and row["result"]["code"] == "NO_PROGRESS", row
+    assert row["result"]["source"] == "class Invalid("
+    assert len(f.bodies) == 2
+    for payload in f.bodies:
+        assert not payload.get("tools")
+        assert payload["messages"][-1]["content"].endswith(body["text"])
+    assert not c.get("/api/v1/mandates").json()

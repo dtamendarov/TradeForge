@@ -2,7 +2,6 @@
 
 import re
 
-from .context import ROOT
 from .contracts import Candidate
 
 PURCHASE = re.compile(
@@ -13,12 +12,12 @@ PURCHASE = re.compile(
 )
 
 
-def market_purchase(ticker, lots):
+def market_purchase(ticker, lots, source):
     return Candidate(
         kind="CANDIDATE",
         title=f"Рыночная покупка {ticker}",
         description=f"После запуска однократно купить {ticker} по рынку. Объём задан в лотах.",
         message="Разовая покупка",
-        source=(ROOT / "examples/market_purchase.py").read_text(encoding="utf8"),
+        source=source,
         parameters={"lots": lots},
     )

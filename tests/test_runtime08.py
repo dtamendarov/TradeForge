@@ -1009,6 +1009,7 @@ def test_agent_market_purchase(lab, lot_size, units):
     from time import sleep
 
     from fastapi.testclient import TestClient
+    from pydantic_ai.models.test import TestModel
 
     from packages.agent.provider import Settings
 
@@ -1016,6 +1017,8 @@ def test_agent_market_purchase(lab, lot_size, units):
     service = app.state.agent
     service.provider.status = "READY"
     service.provider.cfg = Settings(enabled=False)
+    source = Path("tests/fixtures/market_purchase.py").read_text()
+    service.provider.model = TestModel(custom_output_text=source)
     service.lab = partial(service.lab, connect=lab[2].connect)
     app.state.engine.python.connect = lab[2].connect
     adapter = app.state.engine.sdk._adapter
@@ -1043,4 +1046,6 @@ def test_agent_market_purchase(lab, lot_size, units):
         assert "YDEX" in obj["name"]
         assert not adapter._orders
         assert client.post("/ask", json=body).json()["result"]["object"] == obj
-        assert len(client.get("/api/v1/mandates").json()) == 1
+        cards = client.get("/api/v1/mandates").json()
+        assert len(cards) == 1
+        assert cards[0]["script"].strip() == source.strip()

@@ -10,6 +10,7 @@ from pydantic_ai.exceptions import UsageLimitExceeded
 from .context import Bundle, Failure
 from .contracts import output
 from .provider import Budget, active
+from .purchase import market_purchase
 
 MARKET = {
     "get_instrument",
@@ -36,8 +37,8 @@ TOOLS = {
     "baseline": set(),
     "intake": MARKET | {"list_mandates", "get_mandate"},
     "plan": MARKET | DOC | {"get_mandate", "get_mandate_code"},
-    "generate": MARKET | DOC | {"get_mandate_code"},
-    "fix": MARKET | DOC,
+    "generate": set(),
+    "fix": set(),
     "modify": {"get_mandate", "get_mandate_state", "get_instrument", "get_capabilities"},
     "explain": MARKET | OBJECT | ACCOUNT | DOC,
     "action": {"get_mandate_state", "get_mandate"},
@@ -135,8 +136,21 @@ async def run_stage(provider, deps, context, history):
     allowed = TOOLS[stage]
     if compact and stage == "intake" and not context.get("mandate_id"):
         allowed = set()
-    if compact and stage in {"generate", "fix"}:
-        allowed = allowed - DOC
+    instructions = deps.bundle.instructions(cfg.mode, stage)
+    purchase = context.get("market_purchase") if stage in {"generate", "fix"} else None
+    if purchase:
+        instructions += "\n" + deps.bundle.files["market_purchase"]
+        context = {
+            k: context[k]
+            for k in ("request", "market_purchase", "candidate", "diagnostic")
+            if k in context
+        }
+        context["sdk"] = [
+            line.strip()
+            for line in deps.bundle.docs["methods"].splitlines()
+            if "def place_order(" in line or "def list_orders(" in line
+        ]
+    elif stage in {"generate", "fix"}:
         context = {
             **context,
             "reference": deps.bundle.docs["methods"],
@@ -145,10 +159,12 @@ async def run_stage(provider, deps, context, history):
     agent = Agent(
         provider.model,
         deps_type=AgentDependencies,
-        instructions=deps.bundle.instructions(cfg.mode, stage),
+        instructions=instructions,
         toolsets=[],
         tools=[tool(n) for n in sorted(allowed)],
-        output_type=PromptedOutput(
+        output_type=str
+        if purchase
+        else PromptedOutput(
             create_model(
                 "StageOutput", __config__=ConfigDict(extra="forbid"), result=(output(stage), ...)
             ),
@@ -160,6 +176,8 @@ async def run_stage(provider, deps, context, history):
         "max_tokens": min(cfg.max_output_tokens, cfg.max_tokens - b.tokens),
         "timeout": cfg.timeout_seconds,
     }
+    if purchase and provider.name.startswith("qwen3.6"):
+        settings["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
     if cfg.temperature is not None:
         settings["temperature"] = cfg.temperature
 
@@ -201,6 +219,11 @@ async def run_stage(provider, deps, context, history):
         )
         history.extend(result.new_messages())
         b.check()
+        if purchase:
+            source = result.output.strip()
+            if source.startswith(("```python\n", "```\n")) and source.endswith("```"):
+                source = source.split("\n", 1)[1][:-3].strip()
+            return market_purchase(purchase["ticker"], purchase["lots"], source)
         return result.output.result
     except UsageLimitExceeded as exc:
         raise Failure("LIMIT_REACHED") from exc

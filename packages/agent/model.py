@@ -170,10 +170,9 @@ async def run_stage(provider, deps, context, history):
         ),
         retries=0 if baseline else 1,
     )
-    settings = {
-        "max_tokens": cfg.max_output_tokens,
-        "timeout": cfg.timeout_seconds,
-    }
+    settings = {"timeout": cfg.timeout_seconds}
+    if cfg.max_output_tokens:
+        settings["max_tokens"] = cfg.max_output_tokens
     if purchase and provider.name.startswith("qwen3.6"):
         settings["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
     if cfg.temperature is not None:

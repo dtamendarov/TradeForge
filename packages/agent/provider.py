@@ -17,7 +17,7 @@ class Settings(BaseModel):
     model: str = ""
     token: SecretStr = SecretStr("")
     timeout_seconds: PositiveInt = 60
-    max_output_tokens: PositiveInt = 8192
+    max_output_tokens: NonNegativeInt = 0
     temperature: float | None = Field(default=None, ge=0, le=2)
     mode: str = "agent_v3"
     max_requests: NonNegativeInt = 16

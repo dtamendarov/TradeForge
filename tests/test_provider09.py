@@ -594,3 +594,21 @@ def test_report_missing_usage(chat):
     f.answers = [result("ROUTE", intent="explain", complex=False), httpx.Response(200, json=answer)]
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body("Привет")).json()["task_id"])
     assert row["report"]["partial"] and row["report"]["tokens"] == 8
+
+
+@pytest.mark.parametrize("limit", [0, 2048])
+def test_output_limit_on_wire(chat, limit):
+    c, f = chat
+    assert Settings().max_output_tokens == 0
+    c.app.state.agent.provider.cfg.max_output_tokens = limit
+    f.answers = [response("class Bad("), response("class Bad(")]
+    body = request_body("Купи 10 акций DEMO по рыночной цене", instrument_id=None)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["fixes"] == 1 and len(f.bodies) == 2
+    for payload in f.bodies:
+        caps = [
+            payload[k]
+            for k in ("max_tokens", "max_completion_tokens", "max_output_tokens")
+            if k in payload
+        ]
+        assert caps == ([limit] if limit else [])

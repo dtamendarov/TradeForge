@@ -84,6 +84,44 @@ def tool(name):
     )
 
 
+def response_template(stage):
+    """Short wire examples for Qwen. StageOutput remains the authoritative schema."""
+    examples = {
+        "intake": (
+            '{"kind":"ROUTE","intent":"generate","complex":false,"message":"Условия получены"}',
+            (
+                "Другие intent: modify, explain, copy, action. Для сложных условий complex=true. "
+                "Для уже выбранной бумаги пропусти instrument_id. Для новой укажи только точный instrument_id из справочника."
+            ),
+        ),
+        "generate": (
+            '{"kind":"CANDIDATE","message":"...","title":"...","description":"...","source":"...","parameters":{}}',
+            (
+                "В source запиши весь исходный код одной строкой JSON с экранированными переводами строк. "
+                "Каждый параметр должен иметь объявление в классе. Соблюдай единицы и количество лотов."
+            ),
+        ),
+    }
+    if stage == "fix":
+        stage = "generate"
+    if stage not in examples:
+        return None
+    example, hint = examples[stage]
+    text = (
+        "Верни один JSON-объект. Единственное поле верхнего уровня — result. "
+        'Не копируй входной запрос. Основной вариант ответа: {"result":'
+        + example
+        + "}. "
+        + hint
+        + ' Если недостаёт сведений: {"result":{"kind":"CLARIFY","intent":"generate","target":null,'
+        '"message":"Уточните","missing_fields":["quantity"],"questions":{"quantity":"Сколько?"}}}. '
+        "Ключи questions точно совпадают с missing_fields. "
+        'При блокировке: {"result":{"kind":"BLOCKED","message":"...","reason":"...","next_action":"..."}}. '
+        'При отсутствии возможности: {"result":{"kind":"UNSUPPORTED","message":"...","reason_code":"..."}}.'
+    )
+    return text.replace("{", "{{").replace("}", "}}")
+
+
 async def run_stage(provider, deps, context, history):
     b = deps.budget
     cfg = b.cfg
@@ -92,16 +130,29 @@ async def run_stage(provider, deps, context, history):
     baseline = stage == "baseline"
     if baseline:
         context = {**context, "reference": deps.bundle.snapshot}
+    resolved = bool(context.get("instrument_id") and context.get("instrument"))
+    compact = provider.name.startswith("qwen3.6") and resolved and not baseline
+    allowed = TOOLS[stage]
+    if compact and stage == "intake" and not context.get("mandate_id"):
+        allowed = set()
+    if compact and stage in {"generate", "fix"}:
+        allowed = allowed - DOC
+        context = {
+            **context,
+            "reference": deps.bundle.docs["methods"],
+            "runtime": deps.bundle.docs["runtime"],
+        }
     agent = Agent(
         provider.model,
         deps_type=AgentDependencies,
         instructions=deps.bundle.instructions(cfg.mode, stage),
         toolsets=[],
-        tools=[tool(n) for n in sorted(TOOLS[stage])],
+        tools=[tool(n) for n in sorted(allowed)],
         output_type=PromptedOutput(
             create_model(
                 "StageOutput", __config__=ConfigDict(extra="forbid"), result=(output(stage), ...)
-            )
+            ),
+            template=response_template(stage) if compact else None,
         ),
         retries=0 if baseline else 1,
     )
@@ -116,6 +167,7 @@ async def run_stage(provider, deps, context, history):
         async for event in events:
             b.check()
 
+    start_tokens = b.tokens
     marker = active.set(b)
     try:
         result = await agent.run(
@@ -131,6 +183,9 @@ async def run_stage(provider, deps, context, history):
             event_stream_handler=stream if provider.stream and not baseline else None,
         )
         usage = result.usage
+        if provider.stream and not baseline and usage.input_tokens and usage.output_tokens:
+            b.tokens = start_tokens + usage.input_tokens + usage.output_tokens
+            b.emit("tokens", source="provider", tokens=b.tokens)
         b.emit(
             "run",
             requests=usage.requests,

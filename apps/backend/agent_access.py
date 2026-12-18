@@ -24,6 +24,7 @@ class Access:
         self.body = body
         self.iid = body.instrument_id
         self.allowed = set()
+        self.matches = {}
         self.engine = broker.live or broker.mock
         self.account = self.engine.db.account if broker.live else body.account_id
         if not self.account or self.account != body.account_id:
@@ -104,6 +105,27 @@ class Access:
                 )
             return items
 
+    def resolve_instrument(self, query):
+        """Use only the current account's catalog and an unambiguous user selection."""
+        query = query.strip()
+        key = query.casefold()
+        if query in self.allowed:
+            return query, []
+        rows = self.matches.get(key)
+        if rows is None:
+            rows = self.read("search_instruments", query, None)["data"]
+        exact = [
+            row
+            for row in rows
+            if key
+            in (row["ticker"].casefold(), row["name"].casefold(), row["instrument_id"].casefold())
+        ]
+        if len(exact) == 1:
+            iid = exact[0]["instrument_id"]
+            self.allowed.add(iid)
+            return iid, []
+        return None, rows
+
     def read(self, name, q, bundle):
         with self.scope() as (e, m, v):
             sdk = e.sdk
@@ -121,7 +143,9 @@ class Access:
                         if q.lower() in (x.ticker + " " + x.name + " " + x.instrument_id).lower()
                     ]
                 data = rows[:10]
-                if len(rows) == 1:
+                if q.strip():
+                    self.matches[q.strip().casefold()] = data
+                if len(rows) == 1 and q.strip():
                     self.allowed.add(rows[0]["instrument_id"])
             elif name == "get_capabilities":
                 data = sdk.get_capabilities()

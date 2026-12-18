@@ -99,6 +99,11 @@ def recover(broker, owner, body):
                 }
 
 
+SHARE_NAME = re.compile(
+    r"\bакци(?:и|й|ю|я)\s+[«\x22]?([\w.-]+(?:\s+[\w.-]+){0,4}?)[»\x22]?(?=\s+(?:по|на|при|за|если|с|и|когда|рыночн\w*|лимитн\w*)\b|[,!?;]|$)",
+    re.IGNORECASE,
+)
+
 LIST_REQUEST = re.compile(
     r"(?:(?:покажи|показать|выведи|перечисли) )?(?:(?:все )?мои поручения|список (?:моих )?поручений|какие у меня (?:есть )?поручения)[.!?]*",
     re.IGNORECASE,
@@ -259,6 +264,39 @@ class Task:
         finally:
             self.b.seconds -= monotonic() - start
 
+    async def choose_instrument(self, query):
+        a = self.access
+        rows = []
+        if query:
+            self.b.check()
+            if self.b.tools >= self.b.cfg.max_tools:
+                raise Failure("LIMIT_REACHED")
+            self.b.tools += 1
+            self.emit("tool", name="search_instruments")
+            iid, rows = await asyncio.to_thread(a.resolve_instrument, query)
+            self.b.check()
+            if iid:
+                a.iid = iid
+                self.context["instrument_id"] = iid
+                return True
+        options = [
+            f"{i}. {r['ticker']} · {r['name']} · {r.get('venue', '')}"
+            for i, r in enumerate(rows, 1)
+        ]
+        self.options = rows
+        self.finish(
+            "WAITING_INPUT",
+            kind="CLARIFY",
+            message="Уточните инструмент для поручения.",
+            missing_fields=["instrument"],
+            questions={
+                "instrument": ("Укажите номер инструмента или точный тикер.\n" + "\n".join(options))
+                if rows
+                else "Укажите точный тикер или название акции на выбранном счёте."
+            },
+        )
+        return False
+
     async def loop(self, stage):
         from packages.agent.model import AgentDependencies, run_stage
 
@@ -285,6 +323,36 @@ class Task:
                     at=now().isoformat(),
                 )
             return
+        if (
+            stage == "intake"
+            and not self.context["answers"]
+            and not self.ask.mandate_id
+            and not a.iid
+        ):
+            match = SHARE_NAME.search(self.ask.text)
+            if (
+                match
+                and re.search(r"покуп|купи|продай|продаж|докуп", self.ask.text, re.IGNORECASE)
+                and not await self.choose_instrument(match[1].rstrip("."))
+            ):
+                return
+        if stage == "intake" and getattr(self, "selection_reply", None):
+            query = self.selection_reply
+            self.selection_reply = None
+            if query.isdecimal() and len(query) < 4 and 1 <= int(query) <= len(self.options):
+                row = self.options[int(query) - 1]
+                a.iid = row["instrument_id"]
+                a.allowed.add(a.iid)
+                self.context["instrument_id"] = a.iid
+            elif not await self.choose_instrument(query):
+                return
+        if stage == "intake" and a.iid and not self.ask.mandate_id:
+            self.context["instrument"] = await asyncio.to_thread(
+                a.read, "get_instrument", "", self.bundle
+            )
+            self.context["capabilities"] = await asyncio.to_thread(
+                a.read, "get_capabilities", "", self.bundle
+            )
         profile, steps, options = scenario(self.ask.text, self.context["answers"])
         self.info["scenario"] = profile
         while True:
@@ -325,14 +393,25 @@ class Task:
                         re.IGNORECASE,
                     ):
                         raise Failure("EXPLICIT_INTENT_REQUIRED")
-                    if obj.instrument_id:
-                        if obj.instrument_id not in a.allowed:
-                            raise Failure("SELECT_INSTRUMENT")
-                        a.iid = obj.instrument_id
+                    if not a.iid:
+                        hint = obj.instrument_id or ""
+                        if hint in a.allowed:
+                            a.iid = hint
+                        elif not await self.choose_instrument(
+                            hint if hint and hint.casefold() in self.ask.text.casefold() else ""
+                        ):
+                            return
                     if stage == "modify" and (not m or a.iid != m.instrument_id):
                         raise Failure("SELECT_MANDATE")
-                    if not a.iid:
-                        raise Failure("SELECT_INSTRUMENT")
+                    if stage == "copy" and obj.instrument_id in a.allowed:
+                        a.iid = obj.instrument_id
+                    if obj.instrument_id and obj.instrument_id != a.iid:
+                        current = await asyncio.to_thread(a.read, "get_instrument", "", self.bundle)
+                        if obj.instrument_id.casefold() not in {
+                            str(current["data"].get(k, "")).casefold() for k in ("name", "ticker")
+                        }:
+                            await self.choose_instrument("")
+                            return
                     self.context["instrument_id"] = a.iid
                     self.context["instrument"] = await asyncio.to_thread(
                         a.read, "get_instrument", "", self.bundle
@@ -635,6 +714,8 @@ def register_agent(app, broker, lab):
                 ("WAITING_INPUT", "answer"),
                 ("WAITING_PLAN_APPROVAL", "edit"),
             } and body.text:
+                if t.result.get("missing_fields") == ["instrument"] and hasattr(t, "options"):
+                    t.selection_reply = body.text.strip()
                 t.context["answers"].append({"questions": t.result, "text": body.text})
                 for k in ("plan", "candidate", "diagnostic"):
                     t.context.pop(k, None)

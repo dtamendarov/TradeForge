@@ -128,6 +128,8 @@ def test_stage():
             assert len(fake.bodies) == 1 and not (set(fake.bodies[0]) & {"tools", "tool_choice"})
         else:
             assert (await run_stage(p, deps, {}, [])).facts == ["fact-1"]
+            for body in fake.bodies:
+                assert [i for i, m in enumerate(body["messages"]) if m["role"] == "system"] == [0]
             assert deps.budget.requests == 3 and deps.budget.tools == 1
 
     asyncio.run(run("baseline"))
@@ -490,3 +492,46 @@ def test_list_only_selected_account(chat):
         + c.post("/ask", json=request_body("Объясни мои поручения")).json()["task_id"],
     )
     assert row["result"]["code"] == "MODEL_REQUEST_REJECTED" and "private" not in str(row)
+
+
+def test_resolve_share_before_generation(chat):
+    c, f = chat
+    c.app.state.agent.provider.name = "qwen3.6-27b"
+    adapter = c.app.state.engine.sdk._adapter
+    iid = "demo-equity-01"
+    adapter._instruments[iid] = adapter._instruments[iid].model_copy(
+        update={"name": "Яндекс", "ticker": "YDEX", "lot_size": 1}
+    )
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        result("BLOCKED", reason="test", next_action="test"),
+    ]
+    body = request_body(
+        "Сделай поручение на покупку 1 акции Яндекс по рыночной цене", instrument_id=None
+    )
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["result"].get("reason") == "test", row
+    assert len(f.bodies) == 2
+    for payload in f.bodies:
+        assert iid in payload["messages"][-1]["content"]
+    assert "YDEX" in f.bodies[-1]["messages"][-1]["content"]
+    assert not c.get("/api/v1/mandates").json()
+
+
+def test_choose_share_by_number(chat):
+    c, f = chat
+    body = request_body("Купи 1 акции компания по рыночной цене", instrument_id=None)
+    path = "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"]
+    row = wait(c, path)
+    assert row["stage"] == "WAITING_INPUT" and "DEMO2" in row["result"]["questions"]["instrument"]
+    assert not f.bodies
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        result("BLOCKED", reason="test", next_action="test"),
+    ]
+    c.post(
+        path + "/reply",
+        json={"revision": 1, "action": "answer", "text": "2", "request_id": str(uuid4())},
+    )
+    assert wait(c, path)["result"].get("reason") == "test"
+    assert "demo-equity-02" in f.bodies[-1]["messages"][-1]["content"]

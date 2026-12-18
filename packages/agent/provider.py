@@ -192,7 +192,10 @@ class Provider:
                 provider=OpenAICompatibleProvider(
                     "tradeforge",
                     openai_client=api,
-                    profile={"openai_chat_supports_multiple_system_messages": False},
+                    profile={
+                        "openai_chat_supports_multiple_system_messages": False,
+                        "supports_inline_system_prompts": False,
+                    },
                 ),
             )
             plain = Agent(self.model, retries=0)

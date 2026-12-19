@@ -270,7 +270,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const job = pending?.id === d.id ? pending : null;
     if (job) pending = null;
     const changed = s.online !== d.online || !s.initialized;
+    if (s.debug && !d.debug) s.dialogs.clearDebug();
     s.debug = d.debug === true;
+    s.debugAvailable = d.debug_available === true;
     s.online = d.online;
     let redraw = changed;
     if (!d.online && d.broker?.error) {
@@ -1597,6 +1599,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       request();
     });
   }
+  async function debugMode(enable) {
+    const field = ask("[name=admin-password]");
+    const password = field?.value || "";
+    if (field) field.value = "";
+    await request(enable ? "admin-login" : "admin-logout", enable ? { password } : {});
+    if (enable && !s.debug) {
+      ask(".error").textContent = "Не удалось включить отладку. Проверьте пароль и подключение.";
+      field?.focus();
+      return;
+    }
+    modal.close();
+    render();
+  }
   function settings() {
     dialog(
       "Настройки",
@@ -1636,9 +1651,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         esc(s.agentStatus || "Недоступен") +
         "</p><p>Поставщику модели могут передаваться текст чата, код поручения, рыночные данные, позиции и операции выбранного счёта.</p>" +
         btn("agent-check", "Проверить подключение", "box") +
+        (s.debugAvailable
+          ? "<h3>Отладка агента</h3>" + (s.debug
+            ? btn("admin-logout", "Выключить отладку", "box write")
+            : '<label>Пароль администратора<input type="password" name="admin-password" autocomplete="current-password"></label>' +
+              btn("admin-login", "Включить отладку", "box write"))
+          : "") +
         details({ health: s.health, version: s.version }) +
         btn("dismiss", "Готово", "box"),
-      () => guard(brokerPanel),
+      (action) => {
+        if (action === "admin-login" || action === "admin-logout") return debugMode(action === "admin-login");
+        if (action === "agent-check") return request("agent-check");
+        return guard(brokerPanel);
+      },
     );
     ask("[name=demo]").disabled = !!s.broker?.connected;
     ask(".appearance").onchange = (e) => setTheme(e.target.value);
@@ -1808,7 +1833,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         $("[name=message]")?.focus();
         return;
       case "admin-logout":
-        return request("admin-logout");
+        return debugMode(false);
       case "debug-view":
       case "chat-view":
         chat.inspect = action === "debug-view";

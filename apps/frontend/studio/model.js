@@ -203,7 +203,14 @@ function conversations(s) {
       .filter((x) => x.account === s.account && x.messages.length)
       .sort((a, b) => b.at - a.at);
   }
-  return { create, current, bind, restore, select, history };
+  function clearDebug() {
+    for (const chat of threads.values()) {
+      chat.inspect = false;
+      for (const msg of chat.messages) if (msg.task) delete msg.task.debug;
+      if (chat.task) delete chat.task.debug;
+    }
+  }
+  return { create, current, bind, restore, select, history, clearDebug };
 }
 function linked(s, ref) {
   const m = s.cards.find((x) => x.account_id === ref.account && x.id === ref.mid);

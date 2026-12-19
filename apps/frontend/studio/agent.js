@@ -316,7 +316,7 @@ function conversation(s, chat) {
     : `<div class="row heading">${ib("side", "back", "Назад к редактору", "mobile-only")}<h2>Агент</h2><i></i>${ib("new-chat", "plus", "Новый диалог", "box")}${ib("expand-agent", "expand", "Развернуть в Агенте", "box")}${ib("side", "panel", "Свернуть", "desktop box")}</div>
  <div class="chatAccount">${status} · ${esc(accountName(s.account))}</div>`;
   const tabs = s.debug
-    ? `<div class="row strip debug-tabs">${btn("chat-view","Чат",chat.inspect ? "tab" : "tab on")}${btn("debug-view","Отладка",chat.inspect ? "tab on" : "tab")}<i></i>${btn("admin-logout","Выйти","box")}</div>`
+    ? `<div class="row strip debug-tabs">${btn("chat-view","Чат",chat.inspect ? "tab" : "tab on")}${btn("debug-view","Отладка",chat.inspect ? "tab on" : "tab")}<i></i>${btn("admin-logout","Выключить отладку","box")}</div>`
     : "";
   if (s.debug && chat.inspect) return header + tabs + debugPanel(chat);
   const history = chat.messages

@@ -19,25 +19,9 @@ st.set_page_config(
 )
 url = os.getenv("BACKEND_URL", "http://localhost:8000")
 session = st.session_state
-debug = os.getenv("TF_DEBUG_UI") == "1"
-if debug:
-    if not os.getenv("TF_DEBUG_KEY"):
-        st.error("Для отладки нужен серверный ключ.")
-        st.stop()
-    if not session.get("admin_authenticated"):
-        st.title("TradeForge · Отладка агента")
-        with st.form("admin", clear_on_submit=True):
-            password = st.text_input("Пароль администратора", type="password")
-            if st.form_submit_button("Войти"):
-                expected = Path("/run/secrets/admin-password").read_bytes().strip()
-                if expected and secrets.compare_digest(password.encode(), expected):
-                    session.admin_authenticated = True
-                    st.rerun()
-                st.error("Неверный пароль")
-        st.stop()
-    if (session.get("pending") or {}).get("action") == "admin-logout":
-        session.clear()
-        st.rerun()
+debug_available = bool(
+    os.getenv("TF_DEBUG_UI") == "1" and os.getenv("TF_DEBUG_KEY") and os.getenv("TF_ADMIN_PASSWORD")
+)
 
 
 @st.cache_resource
@@ -53,6 +37,17 @@ if "seen" not in session:
     session.seen = set()
     session.agent_key = str(uuid4())
 command = session.pop("pending", None) or {}
+admin_action = command.get("action") in ("admin-login", "admin-logout")
+if admin_action:
+    password = command.get("body", {}).pop("password", "")
+    session.admin_authenticated = (
+        debug_available
+        and command["action"] == "admin-login"
+        and isinstance(password, str)
+        and secrets.compare_digest(password.encode(), os.environ["TF_ADMIN_PASSWORD"].encode())
+    )
+    command = {"id": command["id"], "sid": command.get("sid"), "action": "refresh"}
+debug = debug_available and session.get("admin_authenticated", False)
 with httpx.Client(base_url=url, timeout=httpx.Timeout(65, connect=3), trust_env=False) as client:
     client.headers["X-Agent-Session"] = session.agent_key
     if debug:
@@ -60,6 +55,7 @@ with httpx.Client(base_url=url, timeout=httpx.Timeout(65, connect=3), trust_env=
     data = exchange(client, command, session.seen)
 data.update(
     debug=debug,
+    debug_available=debug_available,
     template=TEMPLATE,
     accounts=ACCOUNTS,
     instruments=INSTRUMENTS,

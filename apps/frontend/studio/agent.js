@@ -315,6 +315,10 @@ function conversation(s, chat) {
     ? `<div class="conversation-heading row"><div><h2 title="${esc(firstLine(chat))}">${esc(firstLine(chat))}</h2><small>${esc(label)}</small></div><i></i><span class="availability">${status}</span></div>`
     : `<div class="row heading">${ib("side", "back", "Назад к редактору", "mobile-only")}<h2>Агент</h2><i></i>${ib("new-chat", "plus", "Новый диалог", "box")}${ib("expand-agent", "expand", "Развернуть в Агенте", "box")}${ib("side", "panel", "Свернуть", "desktop box")}</div>
  <div class="chatAccount">${status} · ${esc(accountName(s.account))}</div>`;
+  const tabs = s.debug
+    ? `<div class="row strip debug-tabs">${btn("chat-view","Чат",chat.inspect ? "tab" : "tab on")}${btn("debug-view","Отладка",chat.inspect ? "tab on" : "tab")}<i></i>${btn("admin-logout","Выйти","box")}</div>`
+    : "";
+  if (s.debug && chat.inspect) return header + tabs + debugPanel(chat);
   const history = chat.messages
     .map(
       (msg) => `<article data-id="${msg.id}" class="${msg.role}">
@@ -330,7 +334,7 @@ function conversation(s, chat) {
     ? `<div class="not-connected"><h3>Агент не подключён</h3><p>Агент временно недоступен. Управление поручениями доступно в Студии.</p></div>`
     : `<div class="not-connected"><h3>Агент не подключён</h3><p>Агент временно недоступен. Управление поручениями доступно в Студии. Для учебного диалога включите демо-агента в настройках.</p>${btn("settings", icon("settings") + "Перейти в настройки", "box")}</div>`;
   return (
-    header +
+    header + tabs +
     `<div id="chat" class="scroll" data-chat="${chat.id}"><div class="feed">${history || welcome}${chat.waiting && !chat.active ? '<p class="pending">Готовлю ответ…</p>' : ""}${s.demo || s.remote ? "" : disabled}</div></div>
  ${chat.unread ? btn("latest", icon("down") + "Новые ответы", "latest box") : ""}
  <div class="composer"><div class="entrybar">
@@ -472,4 +476,43 @@ function agentReport(task) {
     <ol>${rows.join("")}</ol>
     <small>Время обработки без ожидания вашего ответа</small>
   </details>`;
+}
+
+function debugPanel(chat) {
+  const tasks = new Map();
+  for (const msg of chat.messages) {
+    if (msg.task?.report) tasks.set(msg.task.task_id, msg.task);
+  }
+  const cards = [...tasks.values()].reverse().map((task) => {
+    const report = task.report;
+    const steps = report.steps.map((step, index) => {
+      const events = (task.debug || []).filter((item) => item.step === index + 1);
+      const responses = events.map((item, n) => {
+        const issues = [item.error, ...(item.validation || [])].filter(Boolean);
+        return `<section>
+          ${item.expected ? `<b>Ответ ${n + 1} · ${esc(item.expected)}</b><small>finish_reason · ${esc(item.finish)}</small>` : ""}
+          ${item.calls?.length ? `<p>Запрошены инструменты · ${esc(item.calls.join(", "))}</p>` : ""}
+          ${item.content ? `<pre>${esc(item.content)}</pre>` : ""}
+          ${issues.map((x) => `<div class="error">${esc(x)}</div>`).join("")}
+        </section>`;
+      }).join("");
+      const meta = [
+        ...step.http.map((n) => n ? "HTTP " + n : "Ошибка соединения"),
+        step.input != null && `Токены · вход ${step.input} · выход ${step.output}`,
+        ...step.tools.map((t) => (t.origin === "model" ? "Модель" : "Backend") + " · " + t.name),
+        step.outcome, step.code,
+      ].filter(Boolean);
+      return `<details data-step="${esc(task.task_id)}-${index}">
+        <summary>${index + 1}. ${esc(taskStages[step.stage] || step.stage)} · ${step.ms} мс ${step.code ? " · " + esc(step.code) : ""}</summary>
+        ${meta.map((x) => `<small>${esc(x)}</small>`).join("")}
+        ${responses || (!meta.length ? "<small>Нет дополнительных данных</small>" : "")}
+      </details>`;
+    }).join("");
+    return `<div class="trace"><b>${esc(report.model)} · ${esc(taskStages[task.stage] || task.stage)}</b>
+      <small>Запросов · ${report.requests}　Исправлений · ${task.fixes}　${report.ms} мс</small>
+      ${steps}${task.debug?.length >= 100 ? "<small>Показаны первые 100 событий</small>" : ""}</div>`;
+  });
+  return `<div class="scroll" id="debug-feed"><div class="feed">
+    ${cards.join("") || "<p>Отправьте сообщение во вкладке «Чат». Здесь появятся этапы обработки и ответы модели.</p>"}
+    </div></div>`;
 }

@@ -612,3 +612,36 @@ def test_output_limit_on_wire(chat, limit):
             if k in payload
         ]
         assert caps == ([limit] if limit else [])
+
+
+def test_debug_session(chat, monkeypatch):
+    c, f = chat
+    monkeypatch.setenv("TF_DEBUG_KEY", "admin-test")
+    header = {"X-TradeForge-Debug": "admin-test"}
+    f.answers = [
+        response("<think>private</think>bad response Bearer demo-token"),
+        result("ROUTE", intent="explain", complex=False),
+        result("ANSWER", facts=[]),
+    ]
+    body = request_body("Привет")
+    task = c.post("/ask", json=body, headers=header).json()
+    path = "/agent/tasks/" + task["task_id"]
+    row = wait(c, path)
+    assert row["stage"] == "DONE" and "debug" not in row
+    assert "debug" not in c.get(path, headers={"X-TradeForge-Debug": "wrong"}).json()
+    trace = c.get(path, headers=header).json()["debug"]
+    assert trace[0]["validation"] and trace[0]["finish"] == "stop"
+    assert "bad response" in trace[0]["content"]
+    assert [x["step"] for x in trace] == [1, 1, 2]
+    assert all(x not in json.dumps(trace) for x in ("private", "demo-token", "admin-test"))
+    assert c.get(path, headers=header | {"X-Agent-Session": "other"}).status_code == 404
+
+
+def test_debug_failure(chat, monkeypatch):
+    c, f = chat
+    monkeypatch.setenv("TF_DEBUG_KEY", "admin-test")
+    c.headers["X-TradeForge-Debug"] = "admin-test"
+    f.answers = [response("bad one"), response("bad two")]
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body("test")).json()["task_id"])
+    assert row["result"]["code"] == "INVALID_RESPONSE"
+    assert [x["content"] for x in row["debug"] if "content" in x] == ["bad one", "bad two"]

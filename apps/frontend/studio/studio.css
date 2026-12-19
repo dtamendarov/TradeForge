@@ -1991,3 +1991,45 @@ dialog:has(#history) {
 .agent-report b {
   color: var(--text);
 }
+
+.debug-tabs {
+  flex: none;
+  padding: 0 12px;
+}
+#debug-feed {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.trace {
+  width: 100%;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 12px;
+}
+.trace small {
+  display: block;
+  color: var(--muted);
+  margin: 4px 0;
+}
+.trace details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.trace summary {
+  cursor: pointer;
+  padding: 10px 0;
+  color: var(--link);
+  font-weight: 600;
+}
+.trace pre {
+  padding: 12px;
+  background: var(--panel);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 420px;
+  overflow: auto;
+  font: 13px/1.5 monospace;
+}

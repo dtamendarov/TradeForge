@@ -22,6 +22,9 @@ services:
       - ipc:/ipc
   backend:
     <<: *app
+    env_file:
+      - path: .secrets/debug.env
+        required: false
     environment:
       AGENT_ENABLED: "${AGENT_ENABLED-true}"
       AGENT_BASE_URL: "${AGENT_BASE_URL-http://77.50.203.6/v1}"
@@ -81,6 +84,22 @@ services:
     command: ["sh", "-c", 'exec streamlit run apps/frontend/main.py --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false --logger.level="$$(echo "$$LOG_LEVEL" | tr A-Z a-z)"']
     ports:
       - "127.0.0.1:8501:8501"
+
+  admin:
+    <<: *app
+    profiles: [debug]
+    depends_on:
+      backend:
+        condition: service_started
+    env_file: .secrets/debug.env
+    environment:
+      BACKEND_URL: http://backend:8000
+      TF_DEBUG_UI: "1"
+    volumes:
+      - ./.secrets/admin-password.txt:/run/secrets/admin-password:ro
+    command: ["streamlit", "run", "apps/frontend/main.py", "--server.address=0.0.0.0", "--server.headless=true", "--browser.gatherUsageStats=false"]
+    ports:
+      - "127.0.0.1:8502:8501"
 
 volumes:
   ipc:

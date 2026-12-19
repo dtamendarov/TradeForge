@@ -610,7 +610,8 @@ def test_rt01_upload(page, filename):
     expect(page.locator(".headline")).to_contain_text("Отменена")
 
 
-def test_remote_agent_shared(page):
+@pytest.mark.parametrize("debug", [False, True])
+def test_remote_agent_shared(page, debug):
     from pathlib import Path
 
     from apps.frontend.mandates import TEMPLATE
@@ -621,20 +622,21 @@ def test_remote_agent_shared(page):
     )
     page.goto(STUDIO + "/_stcore/health")
     page.evaluate(
-        """async ({source,template})=>{
+        """async ({source,template,debug})=>{
       const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
       const host=document.createElement("section")
       document.body.replaceChildren(host)
       const parentElement=host.attachShadow({mode:"open"})
       window.calls=[]
       function deliver(command={},reply){
-        const data={id:command.id,online:true,accounts:["a"],instruments:[],cards:[],agent_status:"READY",
+        const data={debug,id:command.id,online:true,accounts:["a"],instruments:[],cards:[],agent_status:"READY",
           version:{version:"test"},health:{adapter:"mock"},events:[],template,reply}
         module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
           if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
           window.calls.push(cmd.action)
           const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
           const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
+          if(debug) task.debug=[{step:1,expected:"JSON",finish:"stop",content:"<b>test</b>"}]
           task.report={model:"test",requests:1,tools:1,tokens:8,ms:1234,limits:{tokens:0},
             steps:[{stage:"INTAKE",ms:1234,input:5,output:3,http:[200],outcome:"ROUTE",
               tools:[{origin:"backend",name:"search_instruments"}]}]}
@@ -643,7 +645,7 @@ def test_remote_agent_shared(page):
       }
       deliver()
     }""",
-        {"source": source, "template": TEMPLATE},
+        {"source": source, "template": TEMPLATE, "debug": debug},
     )
     box = page.locator("[name=message]")
     box.fill("Создай поручение")
@@ -657,4 +659,16 @@ def test_remote_agent_shared(page):
     expect(report).to_contain_text("Backend · search_instruments")
     expect(report).to_contain_text("вход 5 · выход 3")
     expect(report).to_contain_text("Суммарные лимиты задачи отключены")
+    if debug:
+        click(page, "Отладка")
+        step = page.locator("#debug-feed details").first
+        step.locator("summary").click()
+        expect(step.locator("pre")).to_have_text("<b>test</b>")
+        expect(step.locator("pre b")).to_have_count(0)
+        step.locator("summary").click()
+        expect(step.locator("pre")).not_to_be_visible()
+        click(page, "Чат")
+        expect(page.locator("#chat")).to_contain_text("Версия сохранена")
+    else:
+        expect(page.get_by_role("button", name="Отладка")).to_have_count(0)
     assert page.evaluate("window.calls") == ["ask", "agent-get", "agent-reply"]

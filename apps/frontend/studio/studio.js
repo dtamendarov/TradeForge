@@ -270,6 +270,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const job = pending?.id === d.id ? pending : null;
     if (job) pending = null;
     const changed = s.online !== d.online || !s.initialized;
+    s.debug = d.debug === true;
     s.online = d.online;
     let redraw = changed;
     if (!d.online && d.broker?.error) {
@@ -392,7 +393,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       fieldName = focused?.name,
       start = focused?.selectionStart,
       end = focused?.selectionEnd;
-    const openDetails = all("details").map((el) => el.open);
+    const openDetails = all("details:not([data-step])").map((el) => el.open);
+    const expandedSteps = new Set(all("details[data-step][open]").map((el) => el.dataset.step));
     ui.className = [
       s.agent ? "fullAgent" : "studioView",
       s.detail ? "withDetail" : "",
@@ -448,7 +450,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if ($("#chat")) $("#chat").scrollTop = chat.scroll || 0;
     if ($("#content") && t?.scroll != null) $("#content").scrollTop = t.scroll;
     resize();
-    all("details").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details:not([data-step])").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details[data-step]").forEach((el) => (el.open = expandedSteps.has(el.dataset.step)));
     const target = fieldKey
       ? all("[data-field]").find((el) => el.dataset.field === fieldKey)
       : fieldName
@@ -1803,6 +1806,13 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           action === "prompt" ? el.textContent : action === "example" ? exampleChange : examples[1];
         render();
         $("[name=message]")?.focus();
+        return;
+      case "admin-logout":
+        return request("admin-logout");
+      case "debug-view":
+      case "chat-view":
+        chat.inspect = action === "debug-view";
+        render();
         return;
       case "agent-start":
         s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid);

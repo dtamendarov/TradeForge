@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import secrets
 from importlib.metadata import version
 from time import monotonic
 from typing import Literal
@@ -21,6 +22,13 @@ from packages.domain.mandates import Problem
 
 from .agent_access import Access, now
 from .lab import scenario
+
+
+def debug_access(req):
+    key = os.getenv("TF_DEBUG_KEY", "")
+    return bool(key) and secrets.compare_digest(
+        key.encode(), req.headers.get("X-TradeForge-Debug", "").encode()
+    )
 
 
 class Ask(BaseModel):
@@ -136,7 +144,8 @@ def format_mandates(items):
 
 
 class Task:
-    def __init__(self, svc, owner, access, prior):
+    def __init__(self, svc, owner, access, prior, *, debug=False):
+        self.debug = [] if debug else None
         self.svc = svc
         self.owner = owner
         self.access = access
@@ -201,8 +210,29 @@ class Task:
         except Exception:  # noqa: BLE001 - never expose provider errors
             logging.getLogger("tradeforge.agent").warning("SINK_UNAVAILABLE")
 
-    def view(self):
+    def capture(self, row):
+        from packages.agent.debug import redact
+
+        if self.debug is None or len(self.debug) >= 100:
+            return
+        keys = (
+            os.getenv("TF_DEBUG_KEY"),
+            self.svc.provider.cfg.token.get_secret_value(),
+            self.owner[0],
+            self.owner[1],
+            self.access.account,
+        )
+        clean = self.access.clean(row)
+        for k, value in clean.items():
+            if isinstance(value, str):
+                clean[k] = redact(value, keys)
+            elif isinstance(value, list):
+                clean[k] = [redact(x, keys) for x in value]
+        self.debug.append({"step": len(self.report.steps), **clean})
+
+    def view(self, req):
         return {
+            **({"debug": self.debug} if self.debug is not None and debug_access(req) else {}),
             "task_id": self.id,
             "request_id": self.ask.request_id,
             "dialog_id": self.ask.dialog_id,
@@ -426,6 +456,7 @@ class Task:
                 self.facts,
                 str(self.id),
                 str(self.ask.request_id),
+                self.capture if self.debug is not None else None,
             )
             obj = await run_stage(self.svc.provider, deps, a.clean(self.context), self.history)
             self.b.check()
@@ -587,6 +618,8 @@ class Task:
             except Problem as exc:
                 if exc.code in ("RUNTIME_UNAVAILABLE", "STORAGE_UNAVAILABLE"):
                     raise
+                if self.debug is not None:
+                    self.capture({"error": exc.code, "content": str(exc)[:1500]})
                 self.report.end(exc.code)
                 diag = {"code": exc.code, "detail": str(exc)[:500], "fields": exc.details}
                 if (
@@ -721,7 +754,7 @@ def register_agent(app, broker, lab):
                     exclude={"dialog_id"}
                 ):
                     raise HTTPException(409)
-                return t.view()
+                return t.view(req)
             if t.ask.account_id == body.account_id and t.ask.dialog_id == body.dialog_id:
                 if t.stage not in FINAL:
                     raise HTTPException(409)
@@ -738,21 +771,21 @@ def register_agent(app, broker, lab):
         access = Access(broker, owner[0], body)
         if svc.provider.cfg.mode == "baseline":
             prior = []
-        t = Task(svc, owner, access, prior[-4:])
+        t = Task(svc, owner, access, prior[-4:], debug=debug_access(req))
         svc.tasks[t.id] = t
         t.start("baseline" if t.b.cfg.mode == "baseline" else "intake")
         response.status_code = 202
-        return t.view()
+        return t.view(req)
 
     @app.get("/agent/tasks/{id}", dependencies=[Depends(agent_headers)])
     async def get(req: Request, id: UUID):
-        return svc.get(req, id).view()
+        return svc.get(req, id).view(req)
 
     @app.post("/agent/tasks/{id}/cancel", dependencies=[Depends(agent_headers)])
     async def cancel(req: Request, id: UUID):
         t = svc.get(req, id)
         t.cancel()
-        return t.view()
+        return t.view(req)
 
     @app.post("/agent/tasks/{id}/reply", dependencies=[Depends(agent_headers)])
     async def reply(req: Request, id: UUID, body: Reply, response: Response):
@@ -760,7 +793,7 @@ def register_agent(app, broker, lab):
         if body.request_id in t.replies:
             if body != t.replies[body.request_id]:
                 raise HTTPException(409)
-            return t.view()
+            return t.view(req)
         if t.revision != body.revision:
             raise HTTPException(409)
         with t.access.scope():
@@ -793,4 +826,4 @@ def register_agent(app, broker, lab):
             response.status_code = 202
         t.replies[body.request_id] = body
         t.revision += 1
-        return t.view()
+        return t.view(req)

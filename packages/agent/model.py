@@ -9,6 +9,7 @@ from pydantic_ai.exceptions import OutputTokenLimitExceeded, UsageLimitExceeded
 
 from .context import Bundle, Failure
 from .contracts import output
+from .debug import observe
 from .provider import Budget, active
 from .purchase import market_purchase
 
@@ -54,6 +55,7 @@ class AgentDependencies:
     facts: dict
     task_id: str
     request_id: str
+    debug: Callable | None = None
 
 
 def tool(name):
@@ -154,6 +156,13 @@ async def run_stage(provider, deps, context, history):
             "reference": deps.bundle.docs["methods"],
             "runtime": deps.bundle.docs["runtime"],
         }
+    schema = (
+        str
+        if purchase
+        else create_model(
+            "StageOutput", __config__=ConfigDict(extra="forbid"), result=(output(stage), ...)
+        )
+    )
     agent = Agent(
         provider.model,
         deps_type=AgentDependencies,
@@ -163,9 +172,7 @@ async def run_stage(provider, deps, context, history):
         output_type=str
         if purchase
         else PromptedOutput(
-            create_model(
-                "StageOutput", __config__=ConfigDict(extra="forbid"), result=(output(stage), ...)
-            ),
+            schema,
             template=response_template(stage) if compact else None,
         ),
         retries=0 if baseline else 1,
@@ -191,20 +198,21 @@ async def run_stage(provider, deps, context, history):
         )
     marker = active.set(b)
     try:
-        result = await agent.run(
-            prompt,
-            deps=deps,
-            message_history=history,
-            usage_limits=UsageLimits(
-                request_limit=1
-                if baseline
-                else (cfg.max_requests - b.requests if cfg.max_requests else None),
-                tool_calls_limit=cfg.max_tools - b.tools if cfg.max_tools else None,
-                total_tokens_limit=cfg.max_tokens - b.tokens if cfg.max_tokens else None,
-            ),
-            model_settings=settings,
-            event_stream_handler=stream if provider.stream and not baseline else None,
-        )
+        with observe(deps.debug, history, schema):
+            result = await agent.run(
+                prompt,
+                deps=deps,
+                message_history=history,
+                usage_limits=UsageLimits(
+                    request_limit=1
+                    if baseline
+                    else (cfg.max_requests - b.requests if cfg.max_requests else None),
+                    tool_calls_limit=cfg.max_tools - b.tools if cfg.max_tools else None,
+                    total_tokens_limit=cfg.max_tokens - b.tokens if cfg.max_tokens else None,
+                ),
+                model_settings=settings,
+                event_stream_handler=stream if provider.stream and not baseline else None,
+            )
         usage = result.usage
         b.tokens += usage.input_tokens + usage.output_tokens
         b.emit(

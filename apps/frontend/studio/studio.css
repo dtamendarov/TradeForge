@@ -2033,3 +2033,12 @@ dialog:has(#history) {
   overflow: auto;
   font: 13px/1.5 monospace;
 }
+.trace section {
+  margin: 10px 0;
+  padding: 10px;
+  background: var(--panel);
+  border-radius: 8px;
+}
+.trace section pre {
+  background: var(--surface);
+}

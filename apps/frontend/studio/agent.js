@@ -485,14 +485,36 @@ function debugPanel(chat) {
   }
   const cards = [...tasks.values()].reverse().map((task) => {
     const report = task.report;
+    const block = (key, title, value) =>
+      `<details data-step="${esc(task.task_id)}-${key}"><summary>${esc(title)}</summary><pre>${esc(typeof value === "string" ? value : JSON.stringify(value, null, 2))}</pre></details>`;
+    const config = task.debug_config ? block("config", "Активная конфигурация агента", task.debug_config) : "";
     const steps = report.steps.map((step, index) => {
       const events = (task.debug || []).filter((item) => item.step === index + 1);
+      const requests = (task.debug_requests || []).filter((item) => item.step === index + 1);
+      const sent = requests.map((req) => {
+        const key = "request-" + req.attempt;
+        const system = req.system.map((x) => typeof x === "string" ? x : JSON.stringify(x, null, 2)).join("\n\n");
+        return `<section><b>Запрос № ${req.attempt}</b>
+          ${block(key + "-settings", "Параметры запроса", req.settings)}
+          ${block(key + "-system", "Системный промпт", system || "Не передан")}
+          ${block(key + "-tools", "Инструменты · tools (" + req.tools.length + ")", req.tools)}
+          ${req.response ? block(key + "-response", "Исходный ответ модели", req.response) : ""}
+        </section>`;
+      }).join("");
+      let answer = 0;
       const responses = events.map((item, n) => {
+        if (item.expected) answer++;
+        const stream = requests.some((req) => req.settings.stream);
+        const raw = item.expected && !requests.some((req) => req.response)
+          ? block("response-" + index + "-" + n, stream ? "Ответ модели · собран из потока" : "Ответ модели",
+              {content: item.content ?? null, tool_calls: item.tool_calls || []})
+          : "";
         const issues = [item.error, ...(item.validation || [])].filter(Boolean);
         return `<section>
-          ${item.expected ? `<b>Ответ ${n + 1} · ${esc(item.expected)}</b><small>finish_reason · ${esc(item.finish)}</small>` : ""}
+          ${item.expected ? `<b>Ответ ${answer} · ${esc(item.expected)}</b><small>finish_reason · ${esc(item.finish)}</small>` : ""}
           ${item.calls?.length ? `<p>Запрошены инструменты · ${esc(item.calls.join(", "))}</p>` : ""}
-          ${item.content ? `<pre>${esc(item.content)}</pre>` : ""}
+          ${raw}
+          ${!item.expected && item.content ? `<pre>${esc(item.content)}</pre>` : ""}
           ${issues.map((x) => `<div class="error">${esc(x)}</div>`).join("")}
         </section>`;
       }).join("");
@@ -505,11 +527,13 @@ function debugPanel(chat) {
       return `<details data-step="${esc(task.task_id)}-${index}">
         <summary>${index + 1}. ${esc(taskStages[step.stage] || step.stage)} · ${step.ms} мс ${step.code ? " · " + esc(step.code) : ""}</summary>
         ${meta.map((x) => `<small>${esc(x)}</small>`).join("")}
+        ${sent}
         ${responses || (!meta.length ? "<small>Нет дополнительных данных</small>" : "")}
       </details>`;
     }).join("");
     return `<div class="trace"><b>${esc(report.model)} · ${esc(taskStages[task.stage] || task.stage)}</b>
       <small>Запросов · ${report.requests}　Исправлений · ${task.fixes}　${report.ms} мс</small>
+      ${config}
       ${steps}${task.debug?.length >= 100 ? "<small>Показаны первые 100 событий</small>" : ""}</div>`;
   });
   return `<div class="scroll" id="debug-feed"><div class="feed">

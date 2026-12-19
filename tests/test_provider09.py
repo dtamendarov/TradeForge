@@ -627,9 +627,21 @@ def test_debug_session(chat, monkeypatch):
     task = c.post("/ask", json=body, headers=header).json()
     path = "/agent/tasks/" + task["task_id"]
     row = wait(c, path)
-    assert row["stage"] == "DONE" and "debug" not in row
+    assert row["stage"] == "DONE" and not any(k.startswith("debug") for k in row)
     assert "debug" not in c.get(path, headers={"X-TradeForge-Debug": "wrong"}).json()
-    trace = c.get(path, headers=header).json()["debug"]
+    admin = c.get(path, headers=header).json()
+    assert admin["debug_config"]["mode"] == "agent_v3"
+    assert "token" not in admin["debug_config"]
+    requests = admin["debug_requests"]
+    assert len(requests) == 3
+    for sent, captured in zip(f.bodies, requests, strict=True):
+        assert captured["system"] == [
+            m["content"] for m in sent["messages"] if m["role"] == "system"
+        ]
+        assert captured["tools"] == sent.get("tools", [])
+    assert "bad response" in requests[0]["response"]["content"]
+    assert all(x not in json.dumps(requests) for x in ("private", "demo-token", "admin-test"))
+    trace = admin["debug"]
     assert trace[0]["validation"] and trace[0]["finish"] == "stop"
     assert "bad response" in trace[0]["content"]
     assert [x["step"] for x in trace] == [1, 1, 2]
@@ -645,3 +657,21 @@ def test_debug_failure(chat, monkeypatch):
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body("test")).json()["task_id"])
     assert row["result"]["code"] == "INVALID_RESPONSE"
     assert [x["content"] for x in row["debug"] if "content" in x] == ["bad one", "bad two"]
+
+
+def test_debug_tool_payload(chat, monkeypatch):
+    c, f = chat
+    monkeypatch.setenv("TF_DEBUG_KEY", "admin-test")
+    c.headers["X-TradeForge-Debug"] = "admin-test"
+    f.answers = [
+        result("ROUTE", intent="explain", complex=False),
+        call("get_balance"),
+        result("ANSWER", facts=["fact-1"]),
+    ]
+    row = wait(
+        c, "/agent/tasks/" + c.post("/ask", json=request_body("Какой баланс?")).json()["task_id"]
+    )
+    wire = row["debug_requests"][1]["response"]
+    assert wire["content"] is None
+    assert wire["tool_calls"][0]["function"] == {"name": "get_balance", "arguments": "{}"}
+    assert row["debug"][1]["tool_calls"] == wire["tool_calls"]

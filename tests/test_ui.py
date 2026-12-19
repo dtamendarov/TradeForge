@@ -636,7 +636,11 @@ def test_remote_agent_shared(page, debug):
           window.calls.push(cmd.action)
           const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
           const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
-          if(debug) task.debug=[{step:1,expected:"JSON",finish:"stop",content:"<b>test</b>"}]
+          if(debug) {
+            task.debug_config={mode:"agent_v3",model:"test"}
+            task.debug_requests=[{step:1,attempt:1,system:["<b>test</b>"],tools:[{function:{name:"get_balance"}}],settings:{stream:true}}]
+            task.debug=[{step:1,expected:"JSON",finish:"stop",content:"test content",tool_calls:[]}]
+          }
           task.report={model:"test",requests:1,tools:1,tokens:8,ms:1234,limits:{tokens:0},
             steps:[{stage:"INTAKE",ms:1234,input:5,output:3,http:[200],outcome:"ROUTE",
               tools:[{origin:"backend",name:"search_instruments"}]}]}
@@ -661,12 +665,23 @@ def test_remote_agent_shared(page, debug):
     expect(report).to_contain_text("Суммарные лимиты задачи отключены")
     if debug:
         click(page, "Отладка")
-        step = page.locator("#debug-feed details").first
-        step.locator("summary").click()
-        expect(step.locator("pre")).to_have_text("<b>test</b>")
+        config = page.locator('[data-step="demo-config"]')
+        config.locator("summary").click()
+        expect(config.locator("pre")).to_contain_text("agent_v3")
+        step = page.locator('[data-step="demo-0"]')
+        step.locator(":scope > summary").click()
+        for key, text in [
+            ("request-1-system", "<b>test</b>"),
+            ("request-1-tools", "get_balance"),
+            ("response-0-0", "tool_calls"),
+        ]:
+            panel = step.locator(f'[data-step="demo-{key}"]')
+            panel.locator("summary").click()
+            expect(panel.locator("pre")).to_be_visible()
+            expect(panel.locator("pre")).to_contain_text(text)
         expect(step.locator("pre b")).to_have_count(0)
-        step.locator("summary").click()
-        expect(step.locator("pre")).not_to_be_visible()
+        step.locator(":scope > summary").click()
+        expect(step.locator("pre").first).not_to_be_visible()
         click(page, "Чат")
         expect(page.locator("#chat")).to_contain_text("Версия сохранена")
     else:

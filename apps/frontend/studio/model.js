@@ -206,8 +206,12 @@ function conversations(s) {
   function clearDebug() {
     for (const chat of threads.values()) {
       chat.inspect = false;
-      for (const msg of chat.messages) if (msg.task) delete msg.task.debug;
-      if (chat.task) delete chat.task.debug;
+      for (const task of [chat.task, ...chat.messages.map((msg) => msg.task)]) {
+        if (!task) continue;
+        delete task.debug;
+        delete task.debug_config;
+        delete task.debug_requests;
+      }
     }
   }
   return { create, current, bind, restore, select, history, clearDebug };

@@ -157,6 +157,29 @@ class Task:
         self.fixes = 0
         self.b = Budget(svc.provider.cfg, self.emit)
         self.report = Report(svc.provider.name, self.b.cfg)
+        if debug:
+            self.debug_requests = []
+            self.b.debug_request = self.capture_request
+            self.debug_config = self.b.cfg.model_dump(
+                include={
+                    "enabled",
+                    "mode",
+                    "temperature",
+                    "max_output_tokens",
+                    "timeout_seconds",
+                    "max_requests",
+                    "max_tokens",
+                    "max_tools",
+                    "task_seconds",
+                    "max_fixes",
+                }
+            ) | {
+                "model": svc.provider.name,
+                "stream": svc.provider.stream,
+                "bundle": self.bundle.id,
+                "contract": "v1",
+                "library": version("pydantic-ai-slim"),
+            }
         self.replies = {}
         self.result = {}
         self.history = []
@@ -210,11 +233,9 @@ class Task:
         except Exception:  # noqa: BLE001 - never expose provider errors
             logging.getLogger("tradeforge.agent").warning("SINK_UNAVAILABLE")
 
-    def capture(self, row):
+    def debug_row(self, row):
         from packages.agent.debug import redact
 
-        if self.debug is None or len(self.debug) >= 100:
-            return
         keys = (
             os.getenv("TF_DEBUG_KEY"),
             self.svc.provider.cfg.token.get_secret_value(),
@@ -222,17 +243,57 @@ class Task:
             self.owner[1],
             self.access.account,
         )
-        clean = self.access.clean(row)
-        for k, value in clean.items():
+
+        def clean(value):
+            if isinstance(value, dict):
+                return {
+                    k: clean(v)
+                    for k, v in value.items()
+                    if k.lower()
+                    not in {
+                        "token",
+                        "authorization",
+                        "password",
+                        "api_key",
+                        "secret",
+                        "account_id",
+                        "confirmation",
+                        "reasoning",
+                        "reasoning_content",
+                        "thinking",
+                        "signature",
+                    }
+                }
+            if isinstance(value, list):
+                return [clean(v) for v in value]
             if isinstance(value, str):
-                clean[k] = redact(value, keys)
-            elif isinstance(value, list):
-                clean[k] = [redact(x, keys) for x in value]
-        self.debug.append({"step": len(self.report.steps), **clean})
+                return redact(self.access.clean(value), keys)
+            return value
+
+        return {"step": len(self.report.steps), **clean(row)}
+
+    def capture_request(self, row):
+        if "response" in row:
+            if self.debug_requests and self.debug_requests[-1]["attempt"] == row["attempt"]:
+                self.debug_requests[-1]["response"] = self.debug_row(row)["response"]
+        elif len(self.debug_requests) < 100:
+            self.debug_requests.append(self.debug_row(row))
+
+    def capture(self, row):
+        if self.debug is not None and len(self.debug) < 100:
+            self.debug.append(self.debug_row(row))
 
     def view(self, req):
         return {
-            **({"debug": self.debug} if self.debug is not None and debug_access(req) else {}),
+            **(
+                {
+                    "debug": self.debug,
+                    "debug_config": self.debug_config,
+                    "debug_requests": self.debug_requests,
+                }
+                if self.debug is not None and debug_access(req)
+                else {}
+            ),
             "task_id": self.id,
             "request_id": self.ask.request_id,
             "dialog_id": self.ask.dialog_id,

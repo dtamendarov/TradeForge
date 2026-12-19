@@ -39,11 +39,26 @@ def observe(callback, history, schema):
                 if not isinstance(msg, ModelResponse):
                     continue
                 text = "".join(p.content for p in msg.parts if isinstance(p, TextPart))
-                tools = [p.tool_name for p in msg.parts if isinstance(p, ToolCallPart)]
+                calls = [
+                    {
+                        "id": p.tool_call_id,
+                        "type": "function",
+                        "function": {
+                            "name": p.tool_name,
+                            "arguments": p.args
+                            if isinstance(p.args, str)
+                            else p.args_as_json_str(),
+                        },
+                    }
+                    for p in msg.parts
+                    if isinstance(p, ToolCallPart)
+                ]
+                tools = [call["function"]["name"] for call in calls]
                 row = {
                     "finish": msg.finish_reason or "—",
                     "content": text,
                     "calls": tools,
+                    "tool_calls": calls,
                     "expected": "Python · Mandate v1" if schema is str else "JSON · result",
                 }
                 if not tools and not text.strip():

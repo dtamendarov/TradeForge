@@ -1,6 +1,8 @@
 import asyncio
+import json
 import os
 import secrets
+from contextlib import suppress
 from contextvars import ContextVar
 from time import monotonic
 
@@ -72,6 +74,7 @@ class Budget:
         self.deadline = monotonic() + self.seconds
         self.emit = emit
         self.error = None
+        self.debug_request = None
 
     def check(self):
         if self.error:
@@ -107,6 +110,33 @@ class Client(httpx.AsyncClient):
             if cfg.max_requests and b.requests >= cfg.max_requests:
                 b.limit("requests")
             b.requests += 1
+            if b.debug_request:
+                payload = json.loads(request.content)
+                b.debug_request(
+                    {
+                        "attempt": b.requests,
+                        "system": [
+                            m.get("content")
+                            for m in payload.get("messages", [])
+                            if m.get("role") in ("system", "developer")
+                        ],
+                        "tools": payload.get("tools", []),
+                        "settings": {
+                            key: payload[key]
+                            for key in (
+                                "model",
+                                "temperature",
+                                "stream",
+                                "tool_choice",
+                                "max_tokens",
+                                "max_completion_tokens",
+                                "chat_template_kwargs",
+                                "parallel_tool_calls",
+                            )
+                            if key in payload
+                        },
+                    }
+                )
             start = monotonic()
             delay = 0.2
             try:
@@ -115,6 +145,19 @@ class Client(httpx.AsyncClient):
                     code = response.status_code
                     if "event-stream" not in response.headers.get("content-type", ""):
                         await response.aread()
+                        if b.debug_request and code == 200:
+                            with suppress(ValueError, TypeError, KeyError, IndexError):
+                                msg = response.json()["choices"][0]["message"]
+                                if isinstance(msg, dict):
+                                    b.debug_request(
+                                        {
+                                            "response": {
+                                                "content": msg.get("content"),
+                                                "tool_calls": msg.get("tool_calls", []),
+                                            },
+                                            "attempt": b.requests,
+                                        }
+                                    )
                     b.emit("http", attempt=b.requests, status=code, duration=monotonic() - start)
                     if code in (400, 422):
                         b.error = "MODEL_REQUEST_REJECTED"

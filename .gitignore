@@ -37,3 +37,7 @@ id_ed25519
 *.backup
 
 node_modules/
+
+.lifecycle/
+mlruns/
+artifacts/lifecycle/

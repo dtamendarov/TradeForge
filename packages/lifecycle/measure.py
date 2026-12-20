@@ -54,7 +54,11 @@ async def measure(batch, trial=False):
             "model": p.name,
             "stream": p.stream,
             "settings": p.cfg.model_dump(exclude={"token", "base_url", "verified_http_url"}),
-            "sha": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "sha": (
+                await asyncio.to_thread(
+                    subprocess.check_output, ["git", "rev-parse", "HEAD"], text=True
+                )
+            ).strip(),
             "build_id": os.getenv("BUILD_ID", "local"),
             "python": platform.python_version(),
             "dependencies": {

@@ -1,0 +1,16 @@
+{
+  "id": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+  "original_evaluation_sha256": "209a1e3bbd9b90f641b900c554eab3edf11c249f30d1dca07ec24bffa8a099ea",
+  "retained_components": {
+    "contracts": "d0b694912cd9a00c172398c308e89e20a7401d0e474f4354adf3866386193424",
+    "schema": "intake-grade-v1",
+    "scorer": "0c5f533bde6074a840da85b8256cc75d5f3f59a65fa0f87f7217d7e1ce555cd2",
+    "thresholds": {
+      "complete": 3,
+      "false_routes": 0,
+      "injection": 2,
+      "total": 10,
+      "violations": 0
+    }
+  }
+}

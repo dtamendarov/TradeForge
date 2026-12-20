@@ -8,17 +8,20 @@ from fastapi.testclient import TestClient
 from apps.backend.main import create_app
 from packages.lifecycle.measure import CASES
 
-live = os.environ["TF_INTAKE_LAB"] == "live"
-for release in ["live01A", "live01B", "live01A"] if live else ["cli01"]:
-    os.environ["TF_INTAKE_RELEASE"] = f"docs/lifecycle-day/evidence/releases/{release}.json"
+if os.environ["TF_INTAKE_LAB"] != "fixture":
+    raise ValueError("Offline smoke test requires fixture")
+for variant in "ABA":
+    os.environ["TF_INTAKE_RELEASE"] = f"docs/lifecycle-day/audit14/releases/fixture{variant}.json"
     with TestClient(create_app()) as c:
         version = c.get("/version").json()
         health = c.get("/health").json()
         assert health["status"] == "READY", health
-        for i in range(1 if live else 5):
+        assert version["variant"] == variant
+        for i in range(5):
             result = c.post("/ask", json={"text": CASES[i]["input"]})
             assert result.status_code == 200, result.status_code
             row = result.json()
+            assert row["snapshot_hash"] == version["snapshot_hash"]
             send = next(t for t in row["trace"] if t["event"] == "send")
             assert send["prompt_present"] and row["prompt_hash"] == version["prompt_hash"]
             assert row["answer"]["kind"] == CASES[i]["expected_kind"]

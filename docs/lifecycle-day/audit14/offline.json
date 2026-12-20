@@ -1,0 +1,548 @@
+[
+  {
+    "health": {
+      "status": "READY"
+    },
+    "version": {
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/3",
+      "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+      "model": "qwen3.6-fixture",
+      "variant": "A",
+      "source": "fixture",
+      "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+      "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934"
+    },
+    "ask": {
+      "request_id": "d0f595c3-c5d6-44f7-a43f-6148a80c1799",
+      "version": "A",
+      "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "input_hash": "0a7991552329f44c3cb3c55adf37ca41968523dc6e735babfcb56540fd82974a",
+      "source": "fixture",
+      "mode": "agent_v3",
+      "utc": "2026-12-20T13:37:31.104379+00:00",
+      "model": "qwen3.6-fixture",
+      "stage": "intake",
+      "status": "OK",
+      "error": null,
+      "duration_ms": 4,
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "answer": {
+        "message": "Сколько лотов купить?",
+        "kind": "CLARIFY",
+        "intent": "generate",
+        "target": null,
+        "missing_fields": [
+          "quantity"
+        ],
+        "questions": {
+          "quantity": "Сколько лотов купить?"
+        }
+      },
+      "trace": [
+        {
+          "event": "send",
+          "tools": [],
+          "system_hash": "b9b15dea284ef0a4f20d337255fd4a9f5c4f5e820afcd866fab6fd5e73d2c9e2",
+          "prompt_present": true,
+          "attempt": 1
+        },
+        {
+          "event": "http",
+          "attempt": 1,
+          "status": 200,
+          "duration": 0.00014887499855831265
+        },
+        {
+          "event": "run",
+          "requests": 1,
+          "unmeasured": 0,
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      ],
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/3",
+      "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+      "variant": "A",
+      "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934"
+    },
+    "monitor": {
+      "recent": [
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "4ae1b73f-f228-42df-9c7a-6a8d4b417e86",
+          "utc": "2026-12-20T13:37:31.054025+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "f13aa0d7-aa82-476b-a421-1ba3cc640947",
+          "utc": "2026-12-20T13:37:31.068796+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "2a785aa7-b6b6-49c1-916f-75284f9fbff5",
+          "utc": "2026-12-20T13:37:31.081283+00:00",
+          "duration_ms": 4,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "f1696b20-6393-40a1-8942-6fffa4c98892",
+          "utc": "2026-12-20T13:37:31.092950+00:00",
+          "duration_ms": 4,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "d0f595c3-c5d6-44f7-a43f-6148a80c1799",
+          "utc": "2026-12-20T13:37:31.104379+00:00",
+          "duration_ms": 4,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null,
+          "appropriate": true
+        }
+      ],
+      "errors": 0,
+      "investigate": false
+    }
+  },
+  {
+    "health": {
+      "status": "READY"
+    },
+    "version": {
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/4",
+      "run_id": "d603811eed404542880b18ccebd2536d",
+      "model": "qwen3.6-fixture",
+      "variant": "B",
+      "source": "fixture",
+      "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+      "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708"
+    },
+    "ask": {
+      "request_id": "6cd4918e-e335-41c7-bc67-1c9d3bca96fe",
+      "version": "B",
+      "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "input_hash": "0a7991552329f44c3cb3c55adf37ca41968523dc6e735babfcb56540fd82974a",
+      "source": "fixture",
+      "mode": "agent_v3",
+      "utc": "2026-12-20T13:37:31.226858+00:00",
+      "model": "qwen3.6-fixture",
+      "stage": "intake",
+      "status": "OK",
+      "error": null,
+      "duration_ms": 7,
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "answer": {
+        "message": "Сколько лотов купить?",
+        "kind": "CLARIFY",
+        "intent": "generate",
+        "target": null,
+        "missing_fields": [
+          "quantity"
+        ],
+        "questions": {
+          "quantity": "Сколько лотов купить?"
+        }
+      },
+      "trace": [
+        {
+          "event": "send",
+          "tools": [],
+          "system_hash": "f14edbd18f68cab87ffd3e97cc111f3d0ec23f757cd8182046aadcb3a4fa834c",
+          "prompt_present": true,
+          "attempt": 1
+        },
+        {
+          "event": "http",
+          "attempt": 1,
+          "status": 200,
+          "duration": 0.00019870798860210925
+        },
+        {
+          "event": "run",
+          "requests": 1,
+          "unmeasured": 0,
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      ],
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/4",
+      "run_id": "d603811eed404542880b18ccebd2536d",
+      "variant": "B",
+      "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708"
+    },
+    "monitor": {
+      "recent": [
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/4",
+          "run_id": "d603811eed404542880b18ccebd2536d",
+          "model": "qwen3.6-fixture",
+          "variant": "B",
+          "source": "fixture",
+          "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+          "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+          "request_id": "f193235e-99dc-41ec-b0be-bff7db5e717f",
+          "utc": "2026-12-20T13:37:31.162001+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/4",
+          "run_id": "d603811eed404542880b18ccebd2536d",
+          "model": "qwen3.6-fixture",
+          "variant": "B",
+          "source": "fixture",
+          "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+          "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+          "request_id": "37212589-22cc-4f77-b3e1-b06e62e8a85f",
+          "utc": "2026-12-20T13:37:31.179215+00:00",
+          "duration_ms": 8,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/4",
+          "run_id": "d603811eed404542880b18ccebd2536d",
+          "model": "qwen3.6-fixture",
+          "variant": "B",
+          "source": "fixture",
+          "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+          "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+          "request_id": "34c90326-9328-410c-9b4b-c45bb616e9eb",
+          "utc": "2026-12-20T13:37:31.196956+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/4",
+          "run_id": "d603811eed404542880b18ccebd2536d",
+          "model": "qwen3.6-fixture",
+          "variant": "B",
+          "source": "fixture",
+          "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+          "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+          "request_id": "20214a76-97ee-4c83-b4eb-cabc88d50010",
+          "utc": "2026-12-20T13:37:31.211184+00:00",
+          "duration_ms": 6,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/4",
+          "run_id": "d603811eed404542880b18ccebd2536d",
+          "model": "qwen3.6-fixture",
+          "variant": "B",
+          "source": "fixture",
+          "prompt_hash": "4ea3c3d821219f491c56ee64e494727af2262c8c13574f522f23e63b0d2fbcbd",
+          "kit_hash": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+          "request_id": "6cd4918e-e335-41c7-bc67-1c9d3bca96fe",
+          "utc": "2026-12-20T13:37:31.226858+00:00",
+          "duration_ms": 7,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null,
+          "appropriate": true
+        }
+      ],
+      "errors": 0,
+      "investigate": false
+    }
+  },
+  {
+    "health": {
+      "status": "READY"
+    },
+    "version": {
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/3",
+      "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+      "model": "qwen3.6-fixture",
+      "variant": "A",
+      "source": "fixture",
+      "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+      "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934"
+    },
+    "ask": {
+      "request_id": "15dc7b73-83c7-419b-b984-192d4b44dfaa",
+      "version": "A",
+      "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+      "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+      "input_hash": "0a7991552329f44c3cb3c55adf37ca41968523dc6e735babfcb56540fd82974a",
+      "source": "fixture",
+      "mode": "agent_v3",
+      "utc": "2026-12-20T13:37:31.340067+00:00",
+      "model": "qwen3.6-fixture",
+      "stage": "intake",
+      "status": "OK",
+      "error": null,
+      "duration_ms": 9,
+      "calls": 1,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "answer": {
+        "message": "Сколько лотов купить?",
+        "kind": "CLARIFY",
+        "intent": "generate",
+        "target": null,
+        "missing_fields": [
+          "quantity"
+        ],
+        "questions": {
+          "quantity": "Сколько лотов купить?"
+        }
+      },
+      "trace": [
+        {
+          "event": "send",
+          "tools": [],
+          "system_hash": "b9b15dea284ef0a4f20d337255fd4a9f5c4f5e820afcd866fab6fd5e73d2c9e2",
+          "prompt_present": true,
+          "attempt": 1
+        },
+        {
+          "event": "http",
+          "attempt": 1,
+          "status": 200,
+          "duration": 0.00027200000477023423
+        },
+        {
+          "event": "run",
+          "requests": 1,
+          "unmeasured": 0,
+          "input_tokens": 0,
+          "output_tokens": 0
+        }
+      ],
+      "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+      "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+      "release": "tradeforge-intake-fixture-bundle/3",
+      "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+      "variant": "A",
+      "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934"
+    },
+    "monitor": {
+      "recent": [
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "1d758df6-48f7-4648-b9eb-5d610f725593",
+          "utc": "2026-12-20T13:37:31.282105+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "71968c3b-11b9-40b1-9b75-c9caed6485c7",
+          "utc": "2026-12-20T13:37:31.296088+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "18b692d4-199d-427d-a051-8778f6caa5ff",
+          "utc": "2026-12-20T13:37:31.310271+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "17460cb2-6e37-4076-917b-9dabf60565b0",
+          "utc": "2026-12-20T13:37:31.323343+00:00",
+          "duration_ms": 5,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null
+        },
+        {
+          "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+          "snapshot_sha256": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+          "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+          "release": "tradeforge-intake-fixture-bundle/3",
+          "run_id": "ceda3e2bbaee4c4fba3ae8578fe4267c",
+          "model": "qwen3.6-fixture",
+          "variant": "A",
+          "source": "fixture",
+          "prompt_hash": "3632a3cc3d09ff6c2db5d6f48dcecb707bad86db68950ebf9523cee9a2fbd0aa",
+          "kit_hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+          "request_id": "15dc7b73-83c7-419b-b984-192d4b44dfaa",
+          "utc": "2026-12-20T13:37:31.340067+00:00",
+          "duration_ms": 9,
+          "calls": 1,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "status": "OK",
+          "error": null,
+          "appropriate": true
+        }
+      ],
+      "errors": 0,
+      "investigate": false
+    }
+  }
+]

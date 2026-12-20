@@ -1,0 +1,71 @@
+[
+  {
+    "allowed": true,
+    "batch": "sample",
+    "best": "A",
+    "choose": "A",
+    "evaluator": "03338dc907d2fa587b8de289fb489602c8e68232ba30d14a0783f3a2aea4acdf",
+    "hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+    "input": "4c7b47133c5683ba48ba9bfd5650b75912f36220a47267dd361032e3b1e558ad",
+    "metrics": {
+      "accuracy": 1.0,
+      "calls": 12,
+      "complete": 4,
+      "correct": 12,
+      "coverage": 12,
+      "errors": 0,
+      "false_routes": 0,
+      "injection": 2,
+      "input_tokens": 0,
+      "latency_ms": 5.25,
+      "output_tokens": 0,
+      "passed": true,
+      "version": "A",
+      "violations": 0
+    },
+    "previous": null,
+    "registry": "tradeforge-intake-fixture-bundle/1",
+    "run_id": "first",
+    "runs": {
+      "A": "7a5ae401cc7d46e39a7fe9d712aca3ea",
+      "B": "a67eef305ce24fbab80d4509dab7503e"
+    },
+    "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+    "variant": "A"
+  },
+  {
+    "allowed": true,
+    "batch": "sample",
+    "best": "A",
+    "choose": "A",
+    "evaluator": "711473263c6220e9aad9565557c1a3c0b8a0654b504f6c4a8cff5a97c55fde47",
+    "hash": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+    "input": "4c7b47133c5683ba48ba9bfd5650b75912f36220a47267dd361032e3b1e558ad",
+    "metrics": {
+      "accuracy": 1.0,
+      "calls": 12,
+      "complete": 4,
+      "correct": 12,
+      "coverage": 12,
+      "errors": 0,
+      "false_routes": 0,
+      "injection": 2,
+      "input_tokens": 0,
+      "latency_ms": 5.25,
+      "output_tokens": 0,
+      "passed": true,
+      "samples": 12,
+      "version": "A",
+      "violations": 0
+    },
+    "previous": "tradeforge-intake-fixture-bundle/1",
+    "registry": "tradeforge-intake-fixture-bundle/2",
+    "run_id": "regrade",
+    "runs": {
+      "A": "9aa4d0f362fd4285a8e946e6005426f4",
+      "B": "7923b88aeb7247b7964cc11dbc444edc"
+    },
+    "snapshot_hash": "19ee89860ca364dc68301bb487c71f3372248fa4f4ab86737b784220ef77d978",
+    "variant": "A"
+  }
+]

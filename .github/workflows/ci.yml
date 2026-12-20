@@ -17,14 +17,18 @@ jobs:
         run: |
           uv run --no-sync python -m packages.lifecycle.gate docs/lifecycle-day/evidence/intake01 .lifecycle/replay
           cmp docs/lifecycle-day/evidence/intake01/gate.json .lifecycle/replay/gate.json
-      - name: Verify the CLI blocks a false ROUTE in a separate fixture
+      - name: Require B to pass independently
+        run: |
+          uv run --no-sync python -m packages.lifecycle.gate docs/lifecycle-day/evidence/intake01 .lifecycle/candidate --choose B
+          python -c 'import json; d=json.load(open(".lifecycle/candidate/admission.json")); assert d["allowed"] and d["variant"]=="B" and d["best"]=="A"'
+      - name: Reject B even when A passes
         run: |
           uv run --no-sync python -m packages.lifecycle.fixture rehearsal
-          uv run --no-sync python scripts/lifecycle_negative.py rehearsal negative01
+          uv run --no-sync python scripts/lifecycle_negative.py rehearsal negative14 B
           status=0
-          uv run --no-sync python -m packages.lifecycle.gate artifacts/lifecycle/negative01 .lifecycle/refusal || status=$?
-          test "$status" = 1
-          python -c 'import json; d=json.load(open(".lifecycle/refusal/gate.json")); assert d["selected"] is None and all(m["false_routes"] == 1 for m in d["metrics"])'
+          uv run --no-sync python -m packages.lifecycle.gate artifacts/lifecycle/negative14 .lifecycle/refusal --choose B || status=$?
+          test "$status" = 3
+          python -c 'import json; d=json.load(open(".lifecycle/refusal/admission.json")); assert d["allowed"] is False and d["best"]=="A" and d["variant"]=="B" and d["metrics"]["false_routes"]==1'
   check:
     runs-on: ubuntu-latest
     steps:

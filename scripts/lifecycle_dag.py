@@ -17,8 +17,10 @@ from airflow.utils.state import DagRunState
 from airflow.utils.types import DagRunType
 
 from dags.tradeforge_intake import dag
+from packages.lifecycle.jobs import job_key
 
 batch, job, *options = sys.argv[1:]
+key = job_key(job)
 run = dag.create_dagrun(
     run_id=job,
     run_type=DagRunType.MANUAL,
@@ -39,8 +41,9 @@ if run.state == "running":
     run.update_state()
 states = {x.task_id: x.state for x in run.get_task_instances()}
 result = {"dag": dag.dag_id, "id": run.run_id, "batch": batch, "state": run.state, "tasks": states}
+result.update(artifacts="artifacts/lifecycle/jobs/" + key, choose=run.conf["choose"])
 print(json.dumps(result))
 path = root / "artifacts/lifecycle/dags"
 path.mkdir(exist_ok=True, parents=True)
-(path / (job + ".json")).write_text(json.dumps(result))
+(path / (key + ".json")).write_text(json.dumps(result))
 sys.exit(0 if run.state == "success" else 1)

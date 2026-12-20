@@ -18,5 +18,5 @@
 !infrastructure/analysis/package*.json
 !examples/observer.py
 !docs/lifecycle-day/sandbox.json
-!docs/lifecycle-day/evidence/releases/*.json
+!docs/lifecycle-day/audit14/releases/*.json
 !docs/lifecycle-day/eval-intake-v1.csv

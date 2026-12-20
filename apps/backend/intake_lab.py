@@ -16,6 +16,8 @@ from packages.agent.provider import Provider
 from packages.lifecycle.fixture import offline
 from packages.lifecycle.gate import read
 from packages.lifecycle.intake import DOC, check, encode, kit, now, one
+from packages.lifecycle.release import snapshot_for
+from packages.lifecycle.transport import Attempt, IntakeTransport, last_attempt
 
 
 class Query(BaseModel):
@@ -33,9 +35,10 @@ def create_lab(mode):
     path = Path(
         os.environ.get(
             "TF_INTAKE_RELEASE",
-            DOC / "evidence/releases" / ("cli01.json" if mode == "fixture" else "live01A.json"),
+            DOC / "audit14/releases" / "fixtureA.json" if mode == "fixture" else "",
         )
     )
+    check(path.is_file(), "TF_INTAKE_RELEASE required")
     release = read(path)
     v = release["kit"]["version"]
     check(
@@ -49,7 +52,7 @@ def create_lab(mode):
         == ("tradeforge-intake-bundle" if mode == "live" else "tradeforge-intake-fixture-bundle"),
         "namespace",
     )
-    snapshot = read(DOC / "sandbox.json")
+    snapshot = snapshot_for(release)
     provider = offline() if mode == "fixture" else Provider()
     if mode == "live":
         check(
@@ -57,7 +60,11 @@ def create_lab(mode):
             == release["settings"],
             "settings drift",
         )
+    provider.transport = IntakeTransport(provider.transport)
     meta = {
+        "snapshot_hash": release["snapshot_hash"],
+        "snapshot_sha256": release["snapshot_sha256"],
+        "evaluator": release["evaluator"],
         "release": release["registry"],
         "run_id": release["run_id"],
         "model": release["model"],
@@ -100,7 +107,17 @@ def create_lab(mode):
                 "trace": [],
             }
         else:
-            row = await one(provider, v, body.text, snapshot, rid, mode)
+            attempt = Attempt()
+            token = last_attempt.set(attempt)
+            try:
+                row = await one(provider, v, body.text, snapshot, rid, mode)
+            finally:
+                last_attempt.reset(token)
+            if attempt.timed_out and row["error"] in (
+                "TEMPORARILY_UNAVAILABLE",
+                "INVALID_RESPONSE",
+            ):
+                row["error"] = "TIMEOUT"
             if (
                 not any(t["event"] == "send" and t["prompt_present"] for t in row["trace"])
                 and not row["error"]

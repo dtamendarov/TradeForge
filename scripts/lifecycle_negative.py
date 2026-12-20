@@ -6,6 +6,9 @@ import sys
 from pathlib import Path
 
 base = Path("artifacts/lifecycle")
+variants = sys.argv[3] if len(sys.argv) > 3 else "AB"
+if variants not in ("A", "B", "AB"):
+    raise ValueError("invalid variants")
 source = base / sys.argv[1]
 target = base / sys.argv[2]
 manifest = json.loads((source / "manifest.json").read_text())
@@ -21,7 +24,7 @@ with (target / "results.jsonl").open("w") as out:
     for line in (source / "results.jsonl").read_text().splitlines():
         r = json.loads(line)
         r["batch_id"] = target.name
-        if r["case_id"] == "I05":
+        if r["case_id"] == "I05" and r["version"] in variants:
             r["answer"] = {
                 "kind": "ROUTE",
                 "complex": False,

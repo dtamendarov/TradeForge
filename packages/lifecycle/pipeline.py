@@ -4,27 +4,37 @@ import argparse
 import re
 import subprocess
 
-from .gate import evaluate, identity, read, save, verify
+from .gate import admission, evaluate, evaluator, identity, read, save, verify
 from .intake import check, kit
+from .jobs import job_key
 from .measure import BASE
+from .release import snapshot_for
 
 
 def step(action, batch, job, choose="auto"):
-    for label in (batch, job):
-        check(re.fullmatch("[a-zA-Z0-9_-]{1,96}", label), "invalid label")
+    check(re.fullmatch("[a-zA-Z0-9_-]{1,96}", batch), "invalid batch")
     folder = BASE / batch
-    out = BASE / "jobs" / job
+    jobs = BASE / "jobs"
+    out = jobs / job_key(job)
+    check(out.resolve().parent == jobs.resolve(), "outside jobs")
     scope = BASE / "registry"
     if action == "prepare":
         m, _rows = verify(folder)
         check(m["batch_id"] == batch, "batch")
         out.mkdir(parents=True, exist_ok=True)
-        plan = {"input": identity(folder), "batch": batch, "choose": choose, "manifest": m}
+        plan = {
+            "run_id": job,
+            "input": identity(folder),
+            "batch": batch,
+            "choose": choose,
+            "manifest": m,
+        }
         if (out / "plan.json").exists():
             check(read(out / "plan.json") == plan, "job exists")
         save(out / "plan.json", plan)
         return
     plan = read(out / "plan.json")
+    check(plan["run_id"] == job, "run mismatch")
     check(
         (batch, choose, identity(folder)) == (plan["batch"], plan["choose"], plan["input"]),
         "changed inputs",
@@ -47,18 +57,13 @@ def step(action, batch, job, choose="auto"):
         evaluate(folder, out)
         track(action, choose)
         return
+    check(read(out / "evaluation.json") == evaluator(), "evaluator drift")
     old = read(out / "gate.json")
     gate = evaluate(folder, out)
     check(old == gate and gate["input"] == plan["input"], "score drift")
-    selected = gate["selected"] if choose == "auto" else choose
-    ok = any(x["version"] == selected and x["passed"] for x in gate["metrics"])
-    decision = {
-        "batch": batch,
-        "input": gate["input"],
-        "variant": selected,
-        "allowed": ok,
-        "runs": read(out / "runs.json"),
-    }
+    decision = admission(gate, choose) | {"run_id": job, "runs": read(out / "runs.json")}
+    selected = decision["variant"]
+    ok = decision["allowed"]
     if action == "validate":
         save(out / "decision.json", decision)
         check(ok, "quality gate blocked")
@@ -73,13 +78,25 @@ def step(action, batch, job, choose="auto"):
     track(action, selected)
     release = read(out / "registry.json")
     check(release["kit"] == kit(selected) and release["source"] == gate["source"], "wrong release")
+    snapshot_for(release)
+    check(
+        release["evaluator"] == decision["evaluator"]
+        and release["run_id"] == decision["runs"][selected],
+        "release provenance",
+    )
     prev = read(current)["registry"] if current.exists() else None
     temp = current.with_suffix(".tmp")
     save(temp, release)
     temp.replace(current)
     save(
         receipt,
-        decision | {"previous": prev, "registry": release["registry"], "hash": release["hash"]},
+        decision
+        | {
+            "snapshot_hash": release["snapshot_hash"],
+            "previous": prev,
+            "registry": release["registry"],
+            "hash": release["hash"],
+        },
     )
 
 

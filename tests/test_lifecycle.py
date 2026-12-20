@@ -127,3 +127,138 @@ def test_real_rollback_evidence():
         assert next(t for t in ask["trace"] if t["event"] == "send") == next(
             t for t in expected["trace"] if t["event"] == "send"
         )
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("ConnectTimeout", 504),
+        ("ReadTimeout", 504),
+        ("retry", 200),
+        ("ConnectError", 503),
+        ("503", 503),
+        ("mixed", 503),
+    ],
+)
+def test_transport(monkeypatch, scenario, expected):
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from apps.backend import intake_lab
+
+    provider = fixture.offline()
+    attempts = []
+
+    def respond(request):
+        if "Запрос пользователя" not in request.content.decode():
+            return fixture.transport(request)
+        attempts.append(1)
+        if scenario == "retry" and len(attempts) == 2:
+            return fixture.transport(request)
+        if scenario == "503" or (scenario == "mixed" and len(attempts) == 2):
+            return httpx.Response(503, text="sensitive-detail")
+        exc = getattr(httpx, scenario, httpx.ReadTimeout)
+        raise exc("sensitive-detail")
+
+    provider.transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(intake_lab, "offline", lambda: provider)
+    with TestClient(intake_lab.create_lab("fixture")) as c:
+        response = c.post("/ask", json={"text": CASES[0]["input"]})
+        assert response.status_code == expected and "sensitive-detail" not in response.text
+        row = response.json() if expected == 200 else response.json()["detail"]
+        recent = c.get("/monitor").json()["recent"]
+        assert len(recent) == 1 and recent[0]["request_id"] == row["request_id"]
+        assert row["calls"] == recent[0]["calls"] == len(attempts) == 2
+        assert (
+            recent[0]["error"]
+            == row["error"]
+            == {200: None, 504: "TIMEOUT", 503: "TEMPORARILY_UNAVAILABLE"}[expected]
+        )
+
+
+def test_snapshot_binding(tmp_path, monkeypatch):
+    from apps.backend import intake_lab
+    from packages.lifecycle import release
+    from packages.lifecycle.gate import read, save
+    from packages.lifecycle.intake import DOC
+
+    export = read(DOC / "audit14/releases/fixtureA.json")
+    path = tmp_path / "release.json"
+    monkeypatch.setenv("TF_INTAKE_RELEASE", str(path))
+    monkeypatch.setattr(release, "DOC", tmp_path)
+    monkeypatch.setattr(intake_lab, "offline", lambda: pytest.fail("provider before verification"))
+    snapshot = tmp_path / "sandbox.json"
+    raw = (DOC / "sandbox.json").read_bytes()
+    snapshot.write_bytes(raw)
+    assert release.snapshot_for(export) == json.loads(raw)
+    for missing in ("snapshot_hash", "snapshot_sha256"):
+        save(path, {k: v for k, v in export.items() if k != missing})
+        with pytest.raises(ValueError, match="snapshot mismatch"):
+            intake_lab.create_lab("fixture")
+    save(path, export)
+    for key, value in (("ticker", "OTHER"), ("lot", 99)):
+        data = json.loads(raw)
+        data["instrument"][key] = value
+        save(snapshot, data)
+        with pytest.raises(ValueError, match="snapshot mismatch"):
+            intake_lab.create_lab("fixture")
+    snapshot.write_bytes(raw + b" ")
+    with pytest.raises(ValueError, match="snapshot mismatch"):
+        intake_lab.create_lab("fixture")
+
+
+def test_job_keys():
+    from packages.lifecycle.jobs import job_key
+
+    original = "manual__2026-12-20T10:00:00+00:00"
+    key = job_key(original)
+    assert key == job_key(original) and key.startswith("run.")
+    assert key != job_key(original.replace("+", "-")) and key != job_key(key)
+    assert job_key("live02") == "live02"
+    for unsafe in ("..", "../escape", "a/b", "a\\b", "/tmp"):
+        with pytest.raises(ValueError):
+            job_key(unsafe)
+
+
+def test_cli_candidates(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    from packages.lifecycle.gate import read
+    from packages.lifecycle.intake import DOC
+
+    base = tmp_path / "artifacts/lifecycle"
+    monkeypatch.setattr(fixture, "BASE", base)
+    asyncio.run(fixture.make("good"))
+    for v in ("A", "B", "AB"):
+        subprocess.run(
+            [sys.executable, str(DOC.parents[1] / "scripts/lifecycle_negative.py"), "good", v, v],
+            cwd=tmp_path,
+            check=True,
+        )
+    for batch, choice, best, allowed in (
+        ("good", "auto", "A", True),
+        ("good", "B", "A", True),
+        ("B", "auto", "A", True),
+        ("B", "B", "A", False),
+        ("A", "A", "B", False),
+        ("AB", "auto", None, False),
+    ):
+        out = tmp_path / (batch + "-" + choice)
+        p = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "packages.lifecycle.gate",
+                str(base / batch),
+                str(out),
+                "--choose",
+                choice,
+            ],
+            cwd=DOC.parents[1],
+            check=False,
+        )
+        assert p.returncode == (0 if allowed else 3)
+        decision = read(out / "admission.json")
+        assert decision["allowed"] is allowed and decision["best"] == best
+        assert decision["variant"] == (best if choice == "auto" else choice)

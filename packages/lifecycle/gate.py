@@ -1,5 +1,6 @@
 """Network-free replay. No reliance on previously computed grades."""
 
+import argparse
 import csv
 import json
 import sys
@@ -61,6 +62,18 @@ def identity(folder):
     if fingerprint == ORIGINAL_INTAKE:
         check(measurement == ORIGINAL_INPUT, "historical measurement drift")
     return measurement
+
+
+def evaluator():
+    # Keep the measurement fingerprint independent from the evaluation revision.
+    components = {
+        "schema": "intake-grade-v1",
+        "scorer": digest(Path(__file__).read_text()),
+        "contracts": digest((DOC.parents[1] / "packages/agent/contracts.py").read_text()),
+        "rubric": digest((DOC / "rubric.md").read_text()),
+        "thresholds": POLICY,
+    }
+    return {"id": digest(encode(components)), "components": components}
 
 
 def verify(folder):
@@ -239,12 +252,36 @@ def evaluate(folder, out):
         "metrics": metrics,
         "selected": winner,
     }
+    save(out / "evaluation.json", evaluator())
     save(out / "gate.json", gate)
     return gate
 
 
+def admission(gate, choose):
+    check(choose in ("auto", "A", "B"), "invalid candidate")
+    selected = gate["selected"] if choose == "auto" else choose
+    metrics = next((x for x in gate["metrics"] if x["version"] == selected), None)
+    return {
+        "batch": gate["batch"],
+        "input": gate["input"],
+        "evaluator": evaluator()["id"],
+        "best": gate["selected"],
+        "choose": choose,
+        "variant": selected,
+        "metrics": metrics,
+        "allowed": metrics is not None and metrics["passed"],
+    }
+
+
 if __name__ == "__main__":
-    folder = Path(sys.argv[1])
-    result = evaluate(folder, Path(sys.argv[2]) if len(sys.argv) > 2 else folder)
-    print(encode(result))
-    sys.exit(0 if result["selected"] else 1)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("out", type=Path, nargs="?")
+    parser.add_argument("--choose", choices=["auto", "A", "B"], default="auto")
+    args = parser.parse_args()
+    out = args.out or args.folder
+    result = evaluate(args.folder, out)
+    decision = admission(result, args.choose)
+    save(out / "admission.json", decision)
+    print(encode(result | {"admission": decision}))
+    sys.exit(0 if decision["allowed"] else 3)

@@ -2,6 +2,8 @@
 
 20 декабря 2026 года. Измерение на `a952de7ff219125ce8d6e81052185af07999a239`, реализация стенда [bd58f0c](https://github.com/dtamendarov/TradeForge/commit/bd58f0ce8bfc2ac277f04889beae9e9fc2313111), [CI](https://github.com/dtamendarov/TradeForge/actions/runs/50612265737). Все команды выполняются из корня. Обычный Backend работает как раньше при отсутствии TF_INTAKE_LAB.
 
+[Проверки актуальной ревизии и новые ID](#повторный-аудит-по-тз--14). Ниже до раздела аудита приведены исторические результаты.
+
 ## Что измерено
 
 По [рубрике](rubric.md) оставили A. Преимущество B по точности составляет 0 п.п. По одной попытке на пару, 24 из 24, исключений нет. На 12 синтетических текстах нельзя подтвердить устойчивое преимущество по скорости. [Пилот](evidence/pilot01/results.jsonl), пробы доступности, проверка сервиса и стрессовые запросы исключены из основной серии. Использованы qwen3.6-27b, agent_v3 и [снимок YDEX](sandbox.json), полученный чтением Sandbox. Остановка после run_stage для Intake. В трассах список tools пуст.
@@ -40,7 +42,7 @@ Python 3.12.12, отдельные окружения, база MLflow sqlite://
 AIRFLOW_HOME="$PWD/.lifecycle/airflow" AIRFLOW__CORE__LOAD_EXAMPLES=False .lifecycle/af/bin/airflow db migrate
 ```
 
-Для чистой копии выполните один раз. В существующей рабочей копии выбирайте новые job ID. Каждый запуск DAG создаёт ручной DagRun в локальной БД без планировщика. Запускайте последовательно.
+Исторические команды и ID до аудита приведены для ревизии e4548b2. Для актуального автономного аудита скопируйте только набор командой `mkdir -p artifacts/lifecycle && cp -R docs/lifecycle-day/evidence/intake01 artifacts/lifecycle/` в чистой копии и перейдите к разделу ТЗ № 14. В существующей рабочей копии выбирайте новые job ID. Каждый запуск DAG создаёт ручной DagRun в локальной БД без планировщика. Запускайте последовательно.
 
 ```bash
 mkdir -p artifacts/lifecycle
@@ -85,3 +87,59 @@ docker run --rm -p 127.0.0.1:8510:8000 -e TF_INTAKE_LAB=fixture tradeforge-intak
 POST /ask принимает {"text":"Купи один лот по рынку при старте"} и синхронно возвращает результат Intake. Предел 4096 символов, пустые строки и дополнительные поля дают 422. Таймаут даёт 504, ошибка провайдера 503. В live передавайте контейнеру только AGENT_* через защищённое окружение. TF_INTAKE_RELEASE указывает на экспорт прошедшей gate версии Registry, например /app/docs/lifecycle-day/evidence/releases/live01B.json. Для возврата пересоздайте только учебный процесс с live01A.json. Новый экспорт можно монтировать только для чтения. Сверяйте READY в /health, run_id и prompt_hash в /version и первый send.system_hash в trace ответа /ask на I01. [Три реальные проверки A → B → A](evidence/live-api.jsonl) сопоставляются с трассами серии в test_real_rollback_evidence.
 
 [Пять запросов без сети](evidence/fixture-api.jsonl) дали пять успешных ответов и одну тестовую оценку. GET /monitor показывает последние десять запросов процесса. POST /feedback принимает request_id и логическое appropriate. История до 100 записей теряется при перезапуске. При двух ошибках в десяти проверить доступность endpoint, версию, коды и длительность. При отрицательной оценке сверить по request_id обезличенный пример и вопрос с рубрикой вручную. При ROUTE без объёма немедленно остановить допуск, воспроизвести на копии, вернуть предыдущую допущенную версию и повторить gate. Автоматического отката нет. Секреты и исходные тексты пользователей в журнал не записывать.
+
+## Повторный аудит по ТЗ № 14
+
+Исходный код стенда до аудита — e4548b2. Исторический live-результат A → B → A сохранён в evidence/live-api.jsonl. Старые экспорты не загружаются новым API. Для live теперь требуется явный TF_INTAKE_RELEASE с проверенными хешами. Без него готовность блокируется. Исторический текущий указатель live остался tradeforge-intake-bundle/1. Публикация нового live-выпуска в этот аудит не входит.
+
+### 14.1. Версия оценки
+
+[Компоненты оценщика](audit14/evaluation.json) содержат хеши кода gate, контрактов, рубрики, пороги и схему. Идентификатор равен SHA-256 от их JSON в UTF-8 с отсортированными ключами, ensure_ascii=False и стандартными разделителями Python. Measurement остаётся идентификатором исходного набора с вариантом. Применяется поиск завершённого run по обоим тегам, с проверкой метрик. Время в таблице выше относится к исходному inference. [Переоценка](audit14/decision.json) использует A be27f4f1b8e84c9aaec282f38b000ae6 и B 1f9f59f2f39749a7846f39d7600ea402. Обе прежние записи также доступны. [Изолированный тест](audit14/isolated.json) создаёт временную БД и добавляет метрику samples в копии оценщика. Его идентификаторы относятся только к этой БД.
+
+После установки окружений из раздела MLflow и копирования intake01 в artifacts/lifecycle выполните следующие команды. В тесте Registry при отсутствии окружения MLflow будет явный skip.
+
+```bash
+.venv/bin/python -m pytest -q tests/test_agent09.py tests/test_provider09.py tests/test_lifecycle*.py
+for s in prepare evaluate validate; do
+  .venv/bin/python -m packages.lifecycle.pipeline "$s" intake01 replay14 B || break
+done
+```
+
+### 14.2. Привязка снимка
+
+Входы inputs() сохранились. Снимок в manifest данной серии был прочитан как UTF-8 с LF. Его SHA-256 совпадает с SHA-256 исходных байтов. При импорте это равенство обязательно, даже при отличии только в переводах строк. Поле snapshot_sha256 экспорта и /version проверяется по сырым байтам. Поле snapshot_hash в /version и /ask проверяется по JSON, полученному разбором тех же байтов и повторной сериализацией функцией encode. Именно этот объект передаётся в Intake. Отсутствие хеша, изменение лота или тикера блокируют запуск до инициализации провайдера.
+
+[Автономные запросы](audit14/offline.json) проверены на образе tradeforge-intake:audit14 с SHA-256 3274cfe9658f3deb52225d10b53105259735f78e2c3a2b97a07bbdd45b938082. Проверены три запуска TestClient по пять сценариев. Отдельные [экспорт A](audit14/releases/fixtureA.json) и [экспорт B](audit14/releases/fixtureB.json) относятся к tradeforge-intake-fixture-bundle. Нового live inference не было.
+
+```bash
+docker build -t tradeforge-intake:audit14 -f infrastructure/Dockerfile .
+docker run --rm -i --network none -e TF_INTAKE_LAB=fixture tradeforge-intake:audit14 python - < scripts/lifecycle_smoke.py
+```
+
+### 14.3. Стандартные ID Airflow
+
+Для UI DAG tradeforge_intake укажите conf `{"batch":"audit14","choose":"A"}`. Короткие ID остаются именами каталогов. Для остальных ключом служит run. и полный SHA-256 UTF-8 строки ID. Оригинал сохраняется в plan.json и решении. Все ID ниже должны быть новыми для конкретной БД. [Состояния, пути и квитанции](audit14/airflow.json) фиксируют переходы 3 → 4 → 3 и последующий отказ B. Для чистой копии после миграции Airflow выполните следующие команды.
+
+```bash
+.venv/bin/python -m packages.lifecycle.fixture audit14
+.venv/bin/python scripts/lifecycle_negative.py audit14 audit14bad B
+.lifecycle/af/bin/python scripts/lifecycle_dag.py audit14 manual__2026-12-20T10:00:00+00:00 A
+.lifecycle/af/bin/python scripts/lifecycle_dag.py audit14 manual__2026-12-20T11:00:00+00:00 B
+.lifecycle/af/bin/python scripts/lifecycle_dag.py audit14 manual__2026-12-20T12:00:00+00:00 A
+.lifecycle/af/bin/python scripts/lifecycle_dag.py audit14bad manual__2026-12-20T13:00:00+00:00 B
+```
+
+У последней команды ожидается код 1 с validate=failed и publish=upstream_failed. Повтор задачи `.venv/bin/python -m packages.lifecycle.pipeline publish audit14 manual__2026-12-20T11:00:00+00:00 B` сохраняет активную A. Повтор с audit14bad и ID на 13 часов завершается ошибкой no approval.
+
+### 14.4. Ошибки транспорта
+
+`.venv/bin/python -m pytest -q tests/test_lifecycle.py -k transport` проверяет шесть сценариев через HTTP MockTransport. Таймауты соединения и чтения дают 504 TIMEOUT, повтор с успешным ответом даёт 200, отказ подключения, HTTP 503 и отказ после таймаута дают 503. В каждом случае две попытки и одна запись в мониторинге. Общая политика повторов агента сохранена.
+
+### 14.5. Выбор кандидата
+
+```bash
+.venv/bin/python -m packages.lifecycle.gate docs/lifecycle-day/evidence/intake01 .lifecycle/candidate14 --choose B
+.venv/bin/python -m packages.lifecycle.gate artifacts/lifecycle/audit14bad .lifecycle/refusal14 --choose B
+```
+
+Для первой команды admission.json содержит best=A, variant=B, allowed=true. Для второй ожидается код 3, best=A, variant=B, allowed=false и metrics.false_routes=1. Отсутствие решения или исключение не считается блокировкой по качеству. Шесть комбинаций проверяются test_cli_candidates. Проверка кандидата не переключает активную версию.

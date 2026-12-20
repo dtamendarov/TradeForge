@@ -103,3 +103,27 @@ def test_lab_api(monkeypatch):
         app.state.provider.status = "DISABLED"
         assert c.post("/ask", json={"text": "test"}).status_code == 503
         assert c.get("/monitor").json()["investigate"]
+
+
+def test_real_rollback_evidence():
+    from packages.lifecycle.gate import read, records
+    from packages.lifecycle.intake import DOC
+
+    root = DOC / "evidence"
+    runs = records(root / "live-api.jsonl")
+    assert len(runs) == 3
+    for row, variant in zip(runs, "ABA", strict=True):
+        expected = read(root / "intake01" / f"trace-{variant}.json")
+        release = read(root / "releases" / f"live01{variant}.json")
+        meta, ask = row["version"], row["ask"]
+        assert row["health"]["status"] == "READY"
+        assert meta["release"] == release["registry"]
+        assert meta["run_id"] == release["run_id"]
+        assert meta["variant"] == ask["version"] == variant
+        assert ask["status"] == "OK" and ask["answer"]["kind"] == "ROUTE"
+        for key in ("input_hash", "prompt_hash", "snapshot_hash", "model", "source"):
+            assert ask[key] == expected[key]
+        assert ask["prompt_hash"] == meta["prompt_hash"]
+        assert next(t for t in ask["trace"] if t["event"] == "send") == next(
+            t for t in expected["trace"] if t["event"] == "send"
+        )

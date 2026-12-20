@@ -468,3 +468,15 @@ Unauthorized use, modification, reproduction, or distribution
 is prohibited.
 
 See the [LICENSE](LICENSE) file for details.
+
+## Жизненный цикл Intake
+
+Проверка из корня проекта без ключей после установки зависимостей Python 3.12 через `uv sync --locked` выполняется так.
+
+```bash
+.venv/bin/python -m packages.lifecycle.gate docs/lifecycle-day/evidence/intake01 .lifecycle/replay
+cmp docs/lifecycle-day/evidence/intake01/gate.json .lifecycle/replay/gate.json
+.venv/bin/python -m pytest -q tests/test_lifecycle.py
+```
+
+[Измерения, команды MLflow, Airflow, Docker и порядок отката](docs/lifecycle-day/runbook.md).

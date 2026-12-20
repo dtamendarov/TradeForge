@@ -17,6 +17,14 @@ jobs:
         run: |
           uv run --no-sync python -m packages.lifecycle.gate docs/lifecycle-day/evidence/intake01 .lifecycle/replay
           cmp docs/lifecycle-day/evidence/intake01/gate.json .lifecycle/replay/gate.json
+      - name: Verify the CLI blocks a false ROUTE in a separate fixture
+        run: |
+          uv run --no-sync python -m packages.lifecycle.fixture rehearsal
+          uv run --no-sync python scripts/lifecycle_negative.py rehearsal negative01
+          status=0
+          uv run --no-sync python -m packages.lifecycle.gate artifacts/lifecycle/negative01 .lifecycle/refusal || status=$?
+          test "$status" = 1
+          python -c 'import json; d=json.load(open(".lifecycle/refusal/gate.json")); assert d["selected"] is None and all(m["false_routes"] == 1 for m in d["metrics"])'
   check:
     runs-on: ubuntu-latest
     steps:

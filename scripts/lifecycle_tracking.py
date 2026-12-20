@@ -17,7 +17,15 @@ def main(folder, out, action, variant):
     mlflow.set_tracking_uri("sqlite:///.lifecycle/ml.db")
     m = read(folder / "manifest.json")
     gate = read(out / "gate.json")
-    evaluation = read(out / "evaluation.json")["id"]
+    report = read(out / "evaluation.json")
+    evaluation = report["id"]
+    rubric = Path("docs/lifecycle-day/rubric.md")
+    expected = m.get("replay", m)["inputs"][rubric.as_posix()]
+    if (
+        sha256(rubric.read_bytes()).hexdigest() != expected
+        or report["components"]["rubric"] != expected
+    ):
+        raise ValueError("rubric drift")
     raw = Path("docs/lifecycle-day/sandbox.json").read_bytes()
     snapshot_sha = sha256(raw).hexdigest()
     if snapshot_sha != m["inputs"]["docs/lifecycle-day/sandbox.json"]:

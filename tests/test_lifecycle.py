@@ -262,3 +262,39 @@ def test_cli_candidates(tmp_path, monkeypatch):
         decision = read(out / "admission.json")
         assert decision["allowed"] is allowed and decision["best"] == best
         assert decision["variant"] == (best if choice == "auto" else choice)
+
+
+def test_replay_provenance(tmp_path, monkeypatch):
+    import shutil
+
+    from packages.lifecycle import measure
+    from packages.lifecycle.gate import identity, provenance, read, save
+    from packages.lifecycle.intake import DOC
+
+    folder = tmp_path / "intake01"
+    shutil.copytree(DOC / "evidence/intake01", folder)
+    assert identity(folder) == read(folder / "gate.json")["input"]
+    pilot = DOC / "evidence/pilot01"
+    assert provenance(pilot)[0]["trial"]
+    with pytest.raises(ValueError, match="pilot"):
+        verify(pilot)
+    original = measure.inputs
+    for name in ("rubric.md", "sandbox.json"):
+
+        def changed(name=name):
+            return original() | {"docs/lifecycle-day/" + name: "0" * 64}
+
+        monkeypatch.setattr("packages.lifecycle.gate.inputs", changed)
+        with pytest.raises(ValueError, match="input drift"):
+            verify(folder)
+    monkeypatch.setattr("packages.lifecycle.gate.inputs", original)
+    path = folder / "review.json"
+    path.write_text(path.read_text() + " ")
+    with pytest.raises(ValueError, match="historical measurement drift"):
+        identity(folder)
+    path = folder / "manifest.json"
+    manifest = read(path)
+    manifest["replay"]["original_manifest_sha256"] = "0" * 64
+    save(path, manifest)
+    with pytest.raises(ValueError, match="unknown projection"):
+        verify(folder)

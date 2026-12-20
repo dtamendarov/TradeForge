@@ -1,0 +1,105 @@
+"""Run only with the isolated MLflow environment. Import measured latencies, never re-infer."""
+
+import json
+import sys
+from pathlib import Path
+
+import mlflow
+from mlflow import MlflowClient
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def main(folder, out, action, variant):
+    mlflow.set_tracking_uri("sqlite:///.lifecycle/ml.db")
+    m = read(folder / "manifest.json")
+    gate = read(out / "gate.json")
+    scope = "tradeforge-intake" + ("-fixture" if m["source"] == "fixture" else "")
+    exp = mlflow.set_experiment(scope)
+    client = MlflowClient()
+    runs = {}
+    for scores in gate["metrics"]:
+        v = scores["version"]
+        key = gate["input"] + "-" + v
+        matches = client.search_runs(
+            [exp.experiment_id], f"tags.measurement = '{key}' AND attributes.status = 'FINISHED'"
+        )
+        if matches:
+            runs[v] = matches[0].info.run_id
+            continue
+        if action != "evaluate":
+            raise ValueError("missing run")
+        with mlflow.start_run(
+            run_name=m["batch_id"] + "-" + v,
+            tags={
+                "measurement": key,
+                "source": m["source"],
+                "sha": m["sha"],
+                "batch": m["batch_id"],
+                "kit": m["inputs"][v],
+                "phase": "replay-import",
+            },
+        ) as run:
+            runs[v] = run.info.run_id
+            mlflow.log_params(
+                m["settings"]
+                | {
+                    "model": m["model"],
+                    "variant": v,
+                    "samples": 12,
+                    "stream": m.get("stream", False),
+                }
+            )
+            mlflow.log_metrics({k: float(n) for k, n in scores.items() if k != "version"})
+            for name in ["manifest.json", "results.jsonl", "review.json", "A.json", "B.json"]:
+                mlflow.log_artifact(str(folder / name))
+            for name in [
+                "graded.jsonl",
+                "gate.json",
+                "summary.csv",
+                "errors.md",
+                f"trace-{v}.json",
+            ]:
+                mlflow.log_artifact(str(out / name))
+            for name in ["rubric.md", "eval-intake-v1.csv", "sandbox.json"]:
+                mlflow.log_artifact("docs/lifecycle-day/" + name)
+            mlflow.log_dict(
+                {
+                    "kit": read(folder / f"{v}.json"),
+                    "hash": m["inputs"][v],
+                    "model": m["model"],
+                    "settings": m["settings"],
+                    "run_id": runs[v],
+                    "source": m["source"],
+                },
+                "release/kit.json",
+            )
+    if action == "evaluate":
+        (out / "runs.json").write_text(json.dumps(runs))
+        return
+    if read(out / "runs.json") != runs:
+        raise ValueError("run mismatch")
+    name = scope + "-bundle"
+    if not client.search_registered_models(f"name = '{name}'"):
+        client.create_registered_model(name)
+    run_id = runs[variant]
+    versions = client.search_model_versions(f"name = '{name}'")
+    old = next((x for x in versions if x.run_id == run_id), None)
+    if not old:
+        old = client.create_model_version(
+            name,
+            client.get_run(run_id).info.artifact_uri + "/release",
+            run_id=run_id,
+            tags={"hash": m["inputs"][variant]},
+        )
+    data = read(Path(client.download_artifacts(run_id, "release/kit.json")))
+    if data["kit"] != read(folder / f"{variant}.json") or data["run_id"] != run_id:
+        raise ValueError("registry drift")
+    data["registry"] = f"{name}/{old.version}"
+    (out / "registry.json").write_text(json.dumps(data, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), Path(sys.argv[2]), *sys.argv[3:])

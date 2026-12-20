@@ -1,0 +1,1 @@
+{"dag": "tradeforge_intake", "id": "live02", "batch": "intake01", "state": "success", "tasks": {"prepare": "success", "evaluate": "success", "validate": "success", "publish": "success"}}

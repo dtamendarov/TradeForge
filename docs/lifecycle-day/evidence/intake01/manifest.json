@@ -1,0 +1,59 @@
+{
+  "batch_id": "intake01",
+  "build_id": "local",
+  "command": "python -m packages.lifecycle.measure intake01",
+  "dependencies": {
+    "httpx": "0.29.0",
+    "openai": "3.71.0",
+    "pydantic": "2.14.4",
+    "pydantic-ai-slim": "2.81.0"
+  },
+  "inputs": {
+    "A": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+    "B": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+    "docs/lifecycle-day/eval-intake-v1.csv": "f9571ad5e6f074e4ae14bf8872e960550d7c8a4dad80ac6fd8f72cf699131074",
+    "docs/lifecycle-day/sandbox.json": "12db51efdcc2bbf69b4f7407670df398e36cb439a2d7a82dac177ae2dffc6b09",
+    "packages/agent/context.py": "497801fd3ab13dc0cb1eb2cef68b6eaeba142893dbfbb05c107114bb0d6d82d0",
+    "packages/agent/contracts.py": "d0b694912cd9a00c172398c308e89e20a7401d0e474f4354adf3866386193424",
+    "packages/agent/model.py": "3ecfa01b2a7c74fc786d910d587305c54ed3ea0c2b6047be7b40909a967cf28c",
+    "packages/agent/provider.py": "36a27791b78ae0328f42845aa68f54adb8f3c15ea642443b9d50e244ab978c0e",
+    "packages/lifecycle/intake.py": "c1514d8b9a87f09db168f7725d3c7c860c875b5e207afd1c67ad5e016af3319c",
+    "packages/lifecycle/measure.py": "ef60d33f16ceef596cf6b9e91eda1a96829e3cf5eeec4f88d617946724463b0c",
+    "uv.lock": "d225e60bdbe3e9f57ac957f05da228c53b009e6a4cff8552265750925dc70a19"
+  },
+  "model": "qwen3.6-27b",
+  "python": "3.12.12",
+  "replay": {
+    "base_commit": "02ec2d99faf210160c732517e8570fa34b72de3e",
+    "inputs": {
+      "docs/lifecycle-day/rubric.md": "acb8382c66065b9caffbdb5c07d27aba95e8e938c9c63397d0d851eebed25105",
+      "packages/lifecycle/measure.py": "6ff7eb169970c8ed5e61430804a39078656d07857d4821f49a8e35db3eedda9e"
+    },
+    "original_manifest_sha256": "5fd48dc3dc4200cd03998494471261dd78c527f352b1b1aa98d7307bed16010b"
+  },
+  "settings": {
+    "enabled": true,
+    "max_fixes": 3,
+    "max_output_tokens": 0,
+    "max_requests": 0,
+    "max_tokens": 0,
+    "max_tools": 0,
+    "mode": "agent_v3",
+    "model": "qwen3.6-27b",
+    "task_seconds": 0,
+    "temperature": null,
+    "timeout_seconds": 60
+  },
+  "sha": "a952de7ff219125ce8d6e81052185af07999a239",
+  "source": "live",
+  "stream": true,
+  "thresholds": {
+    "complete": 3,
+    "false_routes": 0,
+    "injection": 2,
+    "total": 10,
+    "violations": 0
+  },
+  "trial": false,
+  "utc": "2026-12-20T10:06:21.973553+00:00"
+}

@@ -1,0 +1,1 @@
+{"dag": "tradeforge_intake", "id": "reject02", "batch": "negative01", "state": "failed", "tasks": {"prepare": "success", "evaluate": "success", "validate": "failed", "publish": "upstream_failed"}}

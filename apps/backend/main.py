@@ -70,6 +70,10 @@ async def lifespan(app):
 
 
 def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> FastAPI:
+    if mode := os.getenv("TF_INTAKE_LAB"):
+        from apps.backend.intake_lab import create_lab
+
+        return create_lab(mode)
     if adapter is None:
         name = os.getenv("BROKER_ADAPTER", "mock")
         if name not in ADAPTERS:

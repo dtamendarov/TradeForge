@@ -13,6 +13,19 @@ GUIDE = """Все доступные сессии по умолчанию. Не 
 При direct_execution используй его дословно. В коде объяви согласованный execution литералом класса, не включай его в схему parameters. Для сигнала вызови context.sdk.place_order с согласованными side, order_type и limit_price, БЕЗ lots. Объём вычисляет движок. Зависимую продажу выполняет движок. В этом режиме замены, стопы и другие заявки запрещены. Не смешивай его с произвольным кодом защиты. Запрещены пробные заявки."""
 
 
+def mandate_scope(text, *, reply=False):
+    text = text.lower().replace("ё", "е")
+    # "Свои" alone can also mean funding. Only resolve it as an answer to a scope question.
+    if reply and re.search(r"\bтолько свои\b(?!\s+(?:деньги|средства|средств))", text):
+        return True
+    return bool(
+        re.search(
+            r"этим поручен|купит это поручен|только куплен|только поручен|только покупки поручен",
+            text,
+        )
+    )
+
+
 def constraints(text, answers, position, lot=1):
     text = text.lower().replace("ё", "е")
     if re.search(r"только (?:в |во )?(?:основн|дневн)|исключительно в основн", text):
@@ -52,7 +65,7 @@ def constraints(text, answers, position, lot=1):
             if "position_scope" in x["questions"].get("missing_fields", [])
         )
         scope = (text + " " + reply.lower()).replace("ё", "е")
-        if re.search(r"этим поручен|купит это поручен|только куплен|только поручен", scope):
+        if mandate_scope(text) or mandate_scope(reply, reply=True):
             out["scope"] = "mandate"
         elif re.search(r"на счете|весь счет|со счета|всего счета|закрой позици", scope):
             out["scope"] = "account"
@@ -62,7 +75,16 @@ def constraints(text, answers, position, lot=1):
             out["scope"] = "mandate"
     if m := re.search(r"(?:не более |максимум |до )(\d+) раз", text):
         out["repeats"] = int(m[1])
-    if "scope" in out:
+    # A protective exit is an event in a multi-leg script. A SELL execution
+    # would forbid its entries, and a fill-triggered chain would sell too early.
+    if (
+        out.get("scope") == "mandate"
+        and re.search(r"\b(?:докупай|докупи|покупай|купи|наращивай)\b", text)
+        and re.search(r"\b(?:стоп|защит)", text)
+        and not re.search(r"\b(?:затем|потом|после)\b.*?прод", text)
+    ):
+        out["exit_scope"] = out.pop("scope")
+    elif "scope" in out:
         out["side"] = "SELL"
     if re.search(r"(?:купи|покуп|докуп).*?(?:затем|потом|после).*?прод", text):
         out.update(side="BUY")
@@ -116,7 +138,17 @@ def plan(access, raw):
             raise Problem("INVALID_PARAMETERS", str(exc)) from exc
 
 
-def check_plan(raw, required):
+def check_plan(raw, required, *, position_scope=""):
+    if required.get("exit_scope") == "mandate":
+        if (
+            raw is not None
+            or not mandate_scope(position_scope, reply=True)
+            or set(required) - {"exit_scope", "own_only"}
+        ):
+            raise Problem(
+                "INVALID_PARAMETERS", "Проверьте ограничения входа и область защитной продажи."
+            )
+        return None
     if not raw and not required:
         return None
     if not raw:

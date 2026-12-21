@@ -95,6 +95,10 @@ class Run:
         )
         self.session = Session(self.e.sdk, ctx)
         self.session.policy = self.policy
+        # The script belongs to the mandate, including subsequent parameter versions.
+        # Keep SDK limits separate from the single-side RPC execution contract.
+        if self.m.versions[0].generation_info.get("exit_scope") == "mandate":
+            self.session.policy = {"scope": "mandate", "own_only": True}
         self.instrument = self.e.sdk.get_instrument(self.m.instrument_id)
         self.account = {
             "id": self.m.account_id,

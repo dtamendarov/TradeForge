@@ -638,9 +638,15 @@ class Task:
                 else:
                     continue
             if obj.kind == "PLAN":
+                required = self.context.get("required_execution", {})
                 approved = planning.check_plan(
-                    data["parameters"].get("execution"), self.context.get("required_execution", {})
+                    data["parameters"].get("execution"), required, position_scope=obj.position_scope
                 )
+                if required.get("exit_scope") == "mandate":
+                    data["exit_scope"] = "mandate"
+                    data["message"] += (
+                        " Защитная продажа ограничена остатком покупок этого поручения. Заём и шорт запрещены."
+                    )
                 if approved:
                     facts = await asyncio.to_thread(planning.plan, a, approved)
                     self.plan_snapshot = facts
@@ -776,6 +782,8 @@ class Task:
         self.b.check()
         self.enter("SAVING")
         self.info["coverage"] = "scenario" if covered else "manual_review"
+        if self.context.get("plan", {}).get("exit_scope") == "mandate":
+            self.info["exit_scope"] = "mandate"
         receipt = self.info | {
             "operation": operation(self.owner, self.ask),
             "input_hash": request_digest(self.ask),

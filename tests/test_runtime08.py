@@ -989,7 +989,9 @@ def test_agent_dialog(lab, monkeypatch):
                 "request_id": str(uuid4()),
             },
         )
-        wait("WAITING_PLAN_APPROVAL")
+        approved = wait("WAITING_PLAN_APPROVAL")["result"]
+        assert approved["exit_scope"] == "mandate"
+        assert "execution" not in approved["parameters"]
         assert client.get("/api/v1/mandates").json() == []
         client.post(
             path + "/reply", json={"action": "approve", "revision": 2, "request_id": str(uuid4())}
@@ -1000,6 +1002,7 @@ def test_agent_dialog(lab, monkeypatch):
         assert client.post("/ask", json=body).json() == done
         cards = client.get("/api/v1/mandates").json()
         assert len(cards) == 1 and cards[0]["active_version_id"] is None
+        assert cards[0]["versions"][0]["generation_info"]["exit_scope"] == "mandate"
         assert not app.state.engine.sdk.objects(cards[0]["id"])
 
 
@@ -1049,3 +1052,33 @@ def test_agent_market_purchase(lab, lot_size, units):
         cards = client.get("/api/v1/mandates").json()
         assert len(cards) == 1
         assert cards[0]["script"].strip() == source.strip()
+
+
+def test_protected_script_cannot_sell_existing_position(lab):
+    from packages.domain import SDKError
+
+    b, e, rt = lab
+    m = rt.create(
+        Definition(
+            executor="python",
+            name="Protected",
+            description="Scope test",
+            account_id=ACCOUNTS[0],
+            instrument_id=DEMO,
+            instruction="Protect purchased lots",
+            algorithm="Local exit",
+            script=Path("examples/accumulate.py").read_text(),
+        ),
+        {},
+    )
+    vid = m.versions[0].id
+    e._get(m.id).find(vid).generation_info["exit_scope"] = "mandate"
+    m = rt.configure(m.id, vid, m.revision)
+    rt.start(m.id, vid, m.revision, m.find(vid).runtime_info["confirmation"])
+    r = rt.runs[vid]
+    assert not r.policy
+    assert r.session.policy == {"scope": "mandate", "own_only": True}
+    with pytest.raises(SDKError) as refused:
+        r.session.preview_order("SELL", lots=1, order_type="MARKET")
+    assert refused.value.code == "INSUFFICIENT_POSITION"
+    assert not b._orders

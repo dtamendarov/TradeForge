@@ -499,3 +499,27 @@ def test_agent_scope_and_quantity():
             assert row["stage"] == "WAITING_INPUT"
             assert row["result"]["missing_fields"] == [field]
         assert not b._orders and not c.get("/api/v1/mandates").json()
+
+
+def test_protective_exit_is_not_a_standalone_sale():
+    from apps.backend.planning import check_plan
+
+    request = "Покупай на росте, по защитному стопу продай всё"
+    assert constraints(request, [], 80) is None
+    reply = [{"text": "Только свои", "questions": {"missing_fields": ["position_scope"]}}]
+    required = constraints(request, reply, 80)
+    assert required == {"exit_scope": "mandate"}
+    assert check_plan(None, required, position_scope="Купленные этим поручением") is None
+    with pytest.raises(Problem):
+        check_plan(None, required, position_scope="Весь счёт")
+    with pytest.raises(Problem):
+        check_plan({"side": "SELL", "scope": "mandate"}, required, position_scope="Только свои")
+    for standalone in (
+        "Продай всё купленное этим поручением",
+        "При стопе продай всё по цене покупки",
+        "Купи 5 лотов, затем продай всё",
+    ):
+        with pytest.raises(Problem):
+            check_plan(None, constraints(standalone, reply, 80), position_scope="Только свои")
+    with pytest.raises(Problem):
+        constraints("Купи 5 лотов, затем продай всё со стопом", reply, 80)

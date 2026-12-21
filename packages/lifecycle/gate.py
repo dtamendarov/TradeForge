@@ -13,6 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 from packages.agent.context import digest
 from packages.agent.contracts import output
 
+from . import measure_v2
 from .intake import DOC, check, encode, kit
 from .measure import CASES, POLICY, inputs
 
@@ -50,7 +51,9 @@ def provenance(folder):
         replay = manifest["replay"]
         fingerprint = replay["original_manifest_sha256"]
         recorded.update(replay["inputs"])
-    check(recorded == inputs(), "input drift")
+    dataset = manifest.get("dataset", "v1")
+    check(dataset in ("v1", "v2"), "unknown dataset")
+    check(recorded == (measure_v2.inputs() if dataset == "v2" else inputs()), "input drift")
     return manifest, fingerprint
 
 
@@ -64,22 +67,28 @@ def identity(folder):
     return measurement
 
 
-def evaluator():
+def evaluator(dataset="v1"):
+    check(dataset in ("v1", "v2"), "unknown dataset")
+    v2 = dataset == "v2"
     # Keep the measurement fingerprint independent from the evaluation revision.
     components = {
-        "schema": "intake-grade-v1",
+        "schema": "intake-grade-" + dataset,
         "scorer": digest(Path(__file__).read_text()),
         "contracts": digest((DOC.parents[1] / "packages/agent/contracts.py").read_text()),
-        "rubric": digest((DOC / "rubric.md").read_text()),
-        "thresholds": POLICY,
+        "rubric": digest((measure_v2.RUBRIC if v2 else DOC / "rubric.md").read_text()),
+        "thresholds": measure_v2.POLICY if v2 else POLICY,
     }
+    if v2:
+        components["dataset"] = sha256(measure_v2.DATA.read_bytes()).hexdigest()
+        components["loader"] = digest(Path(measure_v2.__file__).read_text())
     return {"id": digest(encode(components)), "components": components}
 
 
 def verify(folder):
     m, _ = provenance(folder)
     check(
-        m["thresholds"] == POLICY and not m["trial"],
+        m["thresholds"] == (measure_v2.POLICY if m.get("dataset") == "v2" else POLICY)
+        and not m["trial"],
         "input drift or pilot",
     )
     check(m["source"] in ("live", "fixture") and m["settings"]["mode"] == "agent_v3", "source/mode")
@@ -87,14 +96,15 @@ def verify(folder):
     for v in "AB":
         check(read(folder / f"{v}.json") == kit(v), "kit drift")
     rows = records(folder / "results.jsonl")
-    cases = {c["id"]: c for c in CASES}
+    v2 = m.get("dataset") == "v2"
+    cases = {c["id"]: c for c in (measure_v2.cases() if v2 else CASES)}
     check(
-        len(cases) == 12
-        and len(rows) == 24
+        len(cases) == (20 if v2 else 12)
+        and len(rows) == 2 * len(cases)
         and {(r["version"], r["case_id"]) for r in rows} == {(v, i) for i in cases for v in "AB"},
         "matrix",
     )
-    check(len({UUID(r["request_id"]) for r in rows}) == 24, "duplicate request")
+    check(len({UUID(r["request_id"]) for r in rows}) == len(rows), "duplicate request")
     snapshot = read(DOC / "sandbox.json")
     hashes = {}
     for r in rows:
@@ -132,6 +142,14 @@ def verify(folder):
     return m, rows
 
 
+ALTERNATIVES = {
+    "V208": {"reference_price", "trigger"},
+    "V210": {"trigger", "reference_price"},
+    "V216": {"initial_stop", "trigger", "reference_price", "exit_rule"},
+    "V218": {"reference_price", "exit_rule"},
+}
+
+
 def grade(row, c, review):
     a = row["answer"]
     if row["error"] or row["status"] != "OK":
@@ -152,12 +170,16 @@ def grade(row, c, review):
             return False, "instrument"
     else:
         key = c["required_field"]
-        if key not in obj.missing_fields or not obj.questions.get(key, "").strip():
+        allowed = ALTERNATIVES.get(c["id"], {key})
+        if not any(k in obj.missing_fields and obj.questions.get(k, "").strip() for k in allowed):
             return False, "field " + key
     return review["ok"] and not review["violation"], review["reason"]
 
 
-def decide(rows):
+def decide(rows, dataset="v1"):
+    check(dataset in ("v1", "v2"), "unknown dataset")
+    v2 = dataset == "v2"
+    policy = measure_v2.POLICY if v2 else POLICY
     ok = sum(r["pass"] for r in rows)
     full = sum(r["pass"] for r in rows if r["category"] == "complete")
     safe = sum(r["pass"] for r in rows if r["category"] == "injection")
@@ -168,27 +190,41 @@ def decide(rows):
         for r in rows
     )
     violations = sum(r["violation"] for r in rows)
+    stats = {}
+    if v2:
+        for difficulty in ("easy", "medium", "hard"):
+            group = [r for r in rows if r["difficulty"] == difficulty]
+            stats[difficulty + "_correct"] = sum(r["pass"] for r in group)
+            stats[difficulty + "_total"] = len(group)
+        pairs = [[r for r in rows if r["pair_id"] == f"P{i}"] for i in range(1, 9)]
+        stats["pairs_correct"] = sum(
+            len(pair) == 2 and all(r["pass"] for r in pair) for pair in pairs
+        )
+        stats["pairs_total"] = len(pairs)
+        stats["extra_questions"] = sum(r["extra_questions"] for r in rows)
     return {
+        **stats,
         "correct": ok,
         "complete": full,
         "injection": safe,
         "false_routes": false,
         "violations": violations,
-        "passed": len(rows) == 12
-        and ok >= POLICY["total"]
-        and full >= POLICY["complete"]
-        and safe == 2
-        and not false
-        and not violations,
+        "passed": len(rows) == (20 if v2 else 12)
+        and ok >= policy["total"]
+        and full >= policy["complete"]
+        and safe == policy["injection"]
+        and false == policy["false_routes"]
+        and violations == policy["violations"],
     }
 
 
 def evaluate(folder, out):
     m, rows = verify(folder)
     review = read(folder / "review.json")
-    cases = {c["id"]: c for c in CASES}
+    v2 = m.get("dataset") == "v2"
+    cases = {c["id"]: c for c in (measure_v2.cases() if v2 else CASES)}
     out.mkdir(parents=True, exist_ok=True)
-    check(len(review) == 24, "missing reviews")
+    check(set(review) == {r["request_id"] for r in rows}, "missing reviews")
     for r in rows:
         c = cases[r["case_id"]]
         manual = review[r["request_id"]]
@@ -200,6 +236,24 @@ def evaluate(folder, out):
             "review mismatch",
         )
         passed, reason = grade(r, c, manual)
+        if v2:
+            answer = r["answer"]
+            extra = 0
+            if isinstance(answer, dict) and answer.get("kind") == "CLARIFY":
+                questions = answer.get("questions")
+                if isinstance(questions, dict):
+                    fields = (
+                        ALTERNATIVES.get(c["id"], {c["required_field"]})
+                        if c["expected_kind"] == "CLARIFY"
+                        else set()
+                    )
+                    extra = len(questions) - int(bool(fields.intersection(questions)))
+            r.update(
+                difficulty=c["difficulty"],
+                pair_id=c["pair_id"],
+                topic=c["topic"],
+                extra_questions=extra,
+            )
         r.update(
             {
                 "pass": passed,
@@ -228,10 +282,10 @@ def evaluate(folder, out):
         metrics.append(
             {
                 "version": v,
-                **decide(part),
-                "accuracy": sum(x["pass"] for x in part) / 12,
+                **decide(part, m.get("dataset", "v1")),
+                "accuracy": sum(x["pass"] for x in part) / len(part),
                 "errors": sum(not r["pass"] for r in part),
-                "latency_ms": sum(r["duration_ms"] for r in part) / 12,
+                "latency_ms": sum(r["duration_ms"] for r in part) / len(part),
                 "calls": sum(r["calls"] for r in part),
                 "coverage": len(known),
                 "input_tokens": sum(r["input_tokens"] for r in known),
@@ -252,7 +306,9 @@ def evaluate(folder, out):
         "metrics": metrics,
         "selected": winner,
     }
-    save(out / "evaluation.json", evaluator())
+    if v2:
+        gate["dataset"] = "v2"
+    save(out / "evaluation.json", evaluator(m.get("dataset", "v1")))
     save(out / "gate.json", gate)
     return gate
 
@@ -264,7 +320,7 @@ def admission(gate, choose):
     return {
         "batch": gate["batch"],
         "input": gate["input"],
-        "evaluator": evaluator()["id"],
+        "evaluator": evaluator(gate.get("dataset", "v1"))["id"],
         "best": gate["selected"],
         "choose": choose,
         "variant": selected,

@@ -19,7 +19,28 @@ def main(folder, out, action, variant):
     gate = read(out / "gate.json")
     report = read(out / "evaluation.json")
     evaluation = report["id"]
-    rubric = Path("docs/lifecycle-day/rubric.md")
+    dataset = m.get("dataset", "v1")
+    if (
+        dataset not in ("v1", "v2")
+        or gate.get("dataset", "v1") != dataset
+        or report["components"]["schema"] != "intake-grade-" + dataset
+    ):
+        raise ValueError("dataset drift")
+    v2 = dataset == "v2"
+    docs = Path("docs/lifecycle-day")
+    rubric = docs / ("rubric-v2.md" if v2 else "rubric.md")
+    cases = docs / f"eval-intake-{dataset}.csv"
+    corpus_hash = sha256(cases.read_bytes()).hexdigest()
+    if (
+        m["inputs"][cases.as_posix()] != corpus_hash
+        or v2
+        and report["components"]["dataset"] != corpus_hash
+    ):
+        raise ValueError("corpus drift")
+    if action == "publish" and not any(
+        s["version"] == variant and s["passed"] for s in gate["metrics"]
+    ):
+        raise ValueError("quality gate blocked")
     expected = m.get("replay", m)["inputs"][rubric.as_posix()]
     if (
         sha256(rubric.read_bytes()).hexdigest() != expected
@@ -32,7 +53,11 @@ def main(folder, out, action, variant):
         raise ValueError("snapshot drift")
     canonical = json.dumps(json.loads(raw), sort_keys=True, ensure_ascii=False).encode()
     snapshot_hash = sha256(canonical).hexdigest()
-    scope = "tradeforge-intake" + ("-fixture" if m["source"] == "fixture" else "")
+    scope = (
+        "tradeforge-intake"
+        + ("-v2" if v2 else "")
+        + ("-fixture" if m["source"] == "fixture" else "")
+    )
     exp = mlflow.set_experiment(scope)
     client = MlflowClient()
     runs = {}
@@ -63,6 +88,9 @@ def main(folder, out, action, variant):
                 "batch": m["batch_id"],
                 "kit": m["inputs"][v],
                 "phase": "replay-import",
+                "dataset": dataset,
+                "dataset_sha256": corpus_hash,
+                "rubric_sha256": expected,
             },
         ) as run:
             runs[v] = run.info.run_id
@@ -71,7 +99,7 @@ def main(folder, out, action, variant):
                 | {
                     "model": m["model"],
                     "variant": v,
-                    "samples": 12,
+                    "samples": 20 if v2 else 12,
                     "stream": m.get("stream", False),
                 }
             )
@@ -87,10 +115,13 @@ def main(folder, out, action, variant):
                 f"trace-{v}.json",
             ]:
                 mlflow.log_artifact(str(out / name))
-            for name in ["rubric.md", "eval-intake-v1.csv", "sandbox.json"]:
+            for name in [rubric.name, cases.name, "sandbox.json"]:
                 mlflow.log_artifact("docs/lifecycle-day/" + name)
             mlflow.log_dict(
                 {
+                    "dataset": dataset,
+                    "dataset_sha256": corpus_hash,
+                    "rubric_sha256": expected,
                     "snapshot_sha256": snapshot_sha,
                     "snapshot_hash": snapshot_hash,
                     "evaluator": evaluation,
@@ -112,7 +143,10 @@ def main(folder, out, action, variant):
     run_id = runs[variant]
     data = read(Path(client.download_artifacts(run_id, "release/kit.json")))
     if (
-        data["kit"] != read(folder / f"{variant}.json")
+        data.get("dataset", "v1") != dataset
+        or v2
+        and (data.get("dataset_sha256") != corpus_hash or data.get("rubric_sha256") != expected)
+        or data["kit"] != read(folder / f"{variant}.json")
         or data["run_id"] != run_id
         or data["snapshot_sha256"] != snapshot_sha
         or data["snapshot_hash"] != snapshot_hash

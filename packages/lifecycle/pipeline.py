@@ -17,7 +17,6 @@ def step(action, batch, job, choose="auto"):
     jobs = BASE / "jobs"
     out = jobs / job_key(job)
     check(out.resolve().parent == jobs.resolve(), "outside jobs")
-    scope = BASE / "registry"
     if action == "prepare":
         m, _rows = verify(folder)
         check(m["batch_id"] == batch, "batch")
@@ -57,7 +56,8 @@ def step(action, batch, job, choose="auto"):
         evaluate(folder, out)
         track(action, choose)
         return
-    check(read(out / "evaluation.json") == evaluator(), "evaluator drift")
+    dataset = read(folder / "manifest.json").get("dataset", "v1")
+    check(read(out / "evaluation.json") == evaluator(dataset), "evaluator drift")
     old = read(out / "gate.json")
     gate = evaluate(folder, out)
     check(old == gate and gate["input"] == plan["input"], "score drift")
@@ -69,6 +69,9 @@ def step(action, batch, job, choose="auto"):
         check(ok, "quality gate blocked")
         return
     check(action == "publish" and ok and read(out / "decision.json") == decision, "no approval")
+    scope = BASE / "registry"
+    if dataset == "v2":
+        scope = scope / "v2"
     scope.mkdir(parents=True, exist_ok=True)
     current = scope / (gate["source"] + ".json")
     receipt = out / "receipt.json"
@@ -78,6 +81,7 @@ def step(action, batch, job, choose="auto"):
     track(action, selected)
     release = read(out / "registry.json")
     check(release["kit"] == kit(selected) and release["source"] == gate["source"], "wrong release")
+    check(release.get("dataset", "v1") == dataset, "wrong dataset")
     snapshot_for(release)
     check(
         release["evaluator"] == decision["evaluator"]

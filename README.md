@@ -14,10 +14,10 @@
 
 ## 1. Чистое окружение
 
-Команды ниже я выполняю из корня проекта в Bash или Zsh на macOS. Нужны Git, Python 3.12 и доступ к приватному репозиторию. Для первого скачивания зависимостей требуется сеть. Для пересчёта результатов ключи брокера и модели не нужны.
+Команды ниже я выполняю из корня проекта в Bash или Zsh на macOS. Нужны Git, Python 3.12 и доступ к приватному репозиторию. Для первого скачивания зависимостей требуется сеть. Для пересчёта результатов ключи брокера и модели не нужны. Для запуска полной Студии использую Docker Desktop с Compose v2. На компьютере с ограниченной памятью запускаю компоненты по очереди. Отдельный GPU для проверки не требуется. Проверяемая ветка — `dev`.
 
 ```sh
-git clone git@github.com:dtamendarov/TradeForge.git
+git clone --branch dev git@github.com:dtamendarov/TradeForge.git
 cd TradeForge
 python3.12 -m venv .lifecycle/bootstrap
 .lifecycle/bootstrap/bin/python -m pip install uv==0.9.18
@@ -84,7 +84,7 @@ curl -fsS http://127.0.0.1:8510/ask -H 'Content-Type: application/json' -d '{"te
 curl -fsS http://127.0.0.1:8510/monitor
 ```
 
-Ожидаю `READY`, источник `fixture`, вариант A и решение `ROUTE`. Через [Swagger UI](http://127.0.0.1:8510/docs) можно повторить запрос. Для запуска всей Студии с Docker Compose использую [руководство](docs/manual.md#запуск-из-чистой-копии).
+Ожидаю `READY`, источник `fixture`, вариант A и решение `ROUTE`. В ответе `POST /ask` проверяю `answer.kind`, `answer.intent`, `request_id`, `variant` и `prompt_hash`. Вход — JSON с одним полем `text` (1–4096 символов). Пустой текст возвращает HTTP 422 до обращения к модели. Через [Swagger UI](http://127.0.0.1:8510/docs) можно повторить запрос. Для сборки и проверки учебного контейнера использую [Docker smoke-test](docs/rollback.md#2-репетиция-a--b--a-без-брокера). Для запуска всей Студии с Docker Compose использую [руководство](docs/manual.md#запуск-из-чистой-копии).
 
 ## 5. Airflow
 
@@ -101,7 +101,7 @@ curl -fsS http://127.0.0.1:8510/monitor
 
 ## 6. CI, диагностика и завершение
 
-В [GitHub Actions](.github/workflows/ci.yml) я проверяю сохранённую серию v1, отдельный допуск B и отказ B при допустимой A. Второе задание проверяет SDK, стиль кода, контейнеры и тесты приложения. Для локальной проверки v1, v2 и C после [подготовки окружений](docs/operations.md) выполняю
+При push и pull request в [GitHub Actions](.github/workflows/ci.yml) я проверяю сохранённую серию v1, отдельный допуск B и отказ B при допустимой A. Второе задание проверяет SDK, стиль кода, контейнеры и тесты приложения. Для локальной проверки v1, v2 и C после [подготовки окружений](docs/operations.md) выполняю
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_lifecycle*.py tests/test_intake*.py

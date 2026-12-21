@@ -71,13 +71,23 @@ export AIRFLOW__CORE__LOAD_EXAMPLES=False
 export AIRFLOW__CORE__DAGS_FOLDER="$PWD/dags"
 export AIRFLOW__WEBSERVER__BASE_URL=http://127.0.0.1:8083
 .lifecycle/af/bin/python -m airflow dags reserialize
+.lifecycle/af/bin/python -m airflow sync-perm
 .lifecycle/af/bin/python -m airflow users create --username viewer --firstname Demo --lastname Viewer --role Viewer --email viewer@example.invalid
 .lifecycle/af/bin/python -m airflow webserver --hostname 127.0.0.1 --port 8083
 ```
 
+Команда `sync-perm` создаёт стандартные роли, включая Viewer. На стенде без планировщика в `/health` я проверяю состояние metadatabase. Поле scheduler может показывать unhealthy, поскольку задачи здесь выполняются вручную.
+
 В [Airflow](http://127.0.0.1:8083/) открываю Grid для `tradeforge_intake` и `tradeforge_intake_c`. Сопоставляю задачи с файлами из шага 2. Для завершения локальных серверов использую Ctrl+C. Сохранённые ответы и базы не удаляю.
 
 ## 4. Диагностика
+
+Если при локальном тесте HTTPX возвращает `InvalidURL: Invalid port` для `::1`, я проверяю формат списка исключений прокси. Для проверки только локального API временно задаю обе переменные в одном процессе. Пример для запущенного учебного сервиса из README
+
+```sh
+NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost .venv/bin/python -c 'import httpx; print(httpx.get("http://127.0.0.1:8510/health").json())'
+```
+
 
 На [учебном API](../apps/backend/intake_lab.py) я проверяю готовность через `GET /health`, фактическую версию через `GET /version`, затем выполняю [запрос из README](../README.md#4-запуск-api). Для расследования сохраняю request_id, время, версию, код ошибки и длительность без ключей, данных счёта и исходных пользовательских текстов.
 

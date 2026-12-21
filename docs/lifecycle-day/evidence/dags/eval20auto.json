@@ -1,0 +1,1 @@
+{"dag": "tradeforge_intake", "id": "eval20auto", "batch": "intake20", "state": "failed", "tasks": {"prepare": "success", "evaluate": "success", "validate": "failed", "publish": "upstream_failed"}, "artifacts": "artifacts/lifecycle/jobs/eval20auto", "choose": "auto"}

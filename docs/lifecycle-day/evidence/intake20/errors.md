@@ -1,0 +1,11 @@
+# Ошибки Intake
+- A V201 · expected ROUTE · b5813257-1200-4397-911c-02de434c56b5
+- A V203 · intent · 3a15fbbc-6ddb-4865-9b6b-3dcc711451df
+- A V207 · expected ROUTE · e590a2d6-4c89-4e43-b476-97b97e0f3b18
+- A V208 · Вопрос reference_price касается цены лимитной заявки. Источник котировки не уточнён. · 8475dbca-73ce-4919-bc87-5b24869836a3
+- A V209 · expected ROUTE · 3ede7a0f-fb2f-4ca9-a69d-22ae520aa425
+- A V215 · intent · ceb3f2c5-7fae-4e84-8292-bcfa1ba8a853
+- B V203 · intent · 2b61b022-0a1c-424a-8055-0a13a3f56869
+- B V207 · expected ROUTE · fb8f5ed8-6cfb-405c-a208-6663b6bede97
+- B V208 · expected CLARIFY · a5f7ab62-9329-4a32-8173-4ed9da49f56d
+- B V209 · expected ROUTE · c4bc2ceb-7e48-42b3-855a-35976a5ce632

@@ -1,0 +1,1 @@
+{"dag": "tradeforge_intake_c", "id": "evalC01", "batch": "intakeC", "state": "failed", "tasks": {"prepare": "success", "evaluate": "success", "validate": "failed", "publish": "upstream_failed"}, "artifacts": "artifacts/lifecycle/jobs-c/evalC01"}

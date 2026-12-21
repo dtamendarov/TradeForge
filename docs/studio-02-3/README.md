@@ -1,7 +1,7 @@
 # TradeForge 0.2.3 · визуальная проверка
 
 13 декабря 2026 г. · Chromium через Playwright · Streamlit, FastAPI и Mock.
-[Запуск и настройки](../../README.md#оформление) · [Исходники TF](../../apps/frontend/brand/)
+[Запуск и настройки](../manual.md#оформление) · [Исходники TF](../../apps/frontend/brand/)
 
 ## Снимки 1440 × 900
 

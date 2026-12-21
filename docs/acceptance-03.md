@@ -19,7 +19,7 @@ uv run --no-sync pytest -v tests/test_sdk.py
 uv run --no-sync pytest -v tests/test_mandates.py::test_sdk_22_engine_switch_and_stop
 ```
 
-Для [полного прогона](../README.md#разработка-и-проверки) требуются также
+Для [полного прогона](manual.md#разработка-и-проверки) требуются также
 Streamlit, FastAPI и Chromium. В GitHub Actions контрактный набор выполняется
 отдельным шагом и затем входит в общий прогон.
 

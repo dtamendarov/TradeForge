@@ -1,0 +1,1 @@
+{"allowed": false, "batch": "intake20", "best": null, "choose": "auto", "evaluator": "b68eb767349a3d555c7139619d0873ec926fd5e1f3fc855047eb76d6f05bf1ec", "input": "583c31e63a6ffba6681ac061b667793e5d9442c3050113e7bcad30dbd3282430", "metrics": null, "run_id": "eval20auto", "runs": {"A": "9d2a6668141b4d5e821f49cb46b1eda1", "B": "b9b3119fe4a1449fafdb3b44b2564782"}, "variant": null}

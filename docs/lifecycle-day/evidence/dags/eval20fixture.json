@@ -1,0 +1,1 @@
+{"dag": "tradeforge_intake", "id": "eval20fixture", "batch": "fixture20", "state": "success", "tasks": {"prepare": "success", "evaluate": "success", "validate": "success", "publish": "success"}, "artifacts": "artifacts/lifecycle/jobs/eval20fixture", "choose": "auto"}

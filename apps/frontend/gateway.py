@@ -39,6 +39,7 @@ def request(client, command):
         "broker-account",
         "broker-open",
         "broker-deposit",
+        "broker-margin",
         "broker-search",
         "broker-select",
     }:

@@ -12,6 +12,22 @@ from packages.agent.context import ROOT, Failure, digest
 from packages.domain.mandates import Definition, Problem
 from packages.mandate_runtime.v1.contract import definition, resolve
 
+BROKER_READ = {
+    "get_instrument",
+    "get_last_price",
+    "get_candles",
+    "search_instruments",
+    "get_balance",
+    "get_positions",
+    "get_portfolio",
+    "get_orders",
+    "get_operations",
+}
+
+
+def permitted(name, catalog):
+    return name not in BROKER_READ or ("list_orders" if name == "get_orders" else name) in catalog
+
 
 def now():
     return datetime.now(UTC)
@@ -61,6 +77,7 @@ class Access:
                     if k
                     not in (
                         "account_id",
+                        "profile",
                         "confirmation",
                         "token",
                         "account",
@@ -126,16 +143,43 @@ class Access:
             return iid, []
         return None, rows
 
-    def read(self, name, q, bundle):
+    def filtered_provider(self, provider, stage):
+        if not hasattr(self.engine.sdk._adapter, "passport"):
+            return provider
+        from copy import copy
+
+        from packages.agent.model import TOOLS
+
+        from .tool_filter import StageModel
+
+        with self.scope() as (e, _, _):
+            catalog = e.sdk.catalog(self.account, stage)
+            scoped = copy(provider)
+            scoped.model = StageModel(
+                provider.model, {n for n in TOOLS[stage] if permitted(n, catalog)}
+            )
+            return scoped
+
+    def read(self, name, q, bundle, stage="intake"):
         with self.scope() as (e, m, v):
             sdk = e.sdk
             a = sdk._adapter
             account = self.account
             iid = q or self.iid
             at = now()
+            from packages.agent.model import TOOLS
+
+            if name not in TOOLS.get(stage, set()):
+                raise Failure("FORBIDDEN_TOOL")
+            if (
+                hasattr(a, "passport")
+                and name in BROKER_READ
+                and not permitted(name, sdk.catalog(account, stage))
+            ):
+                raise Failure("FORBIDDEN_TOOL")
             if name == "search_instruments":
                 if self.broker.live:
-                    rows = a.search(q)
+                    rows = sdk.search_instruments(account, q)
                 else:
                     rows = [
                         x.model_dump(mode="json")
@@ -149,6 +193,15 @@ class Access:
                     self.allowed.add(rows[0]["instrument_id"])
             elif name == "get_capabilities":
                 data = sdk.get_capabilities()
+                if hasattr(a, "passport"):
+                    info = a.passport()
+                    data = data.model_dump(mode="json") | {
+                        "operations": sorted(sdk.catalog(account, stage)),
+                        "linked": {k: x["status"] for k, x in info["dependencies"].items()},
+                        "margin": info["margin"],
+                        "environment": info["environment"],
+                        "passport": info["hash"],
+                    }
             elif name in {"get_instrument", "get_last_price", "get_candles"}:
                 if iid not in self.allowed:
                     return {"error": "SELECT_INSTRUMENT"}
@@ -176,6 +229,8 @@ class Access:
                 data = sdk.get_operations(account, at - timedelta(days=7), at, limit=20).items
             elif name == "list_mandates":
                 data = self.mandate_list()
+            elif name == "get_method_description" and hasattr(a, "passport"):
+                data = sdk.catalog(account, stage).get(q, {"error": "UNAVAILABLE"})
             elif name == "get_method_description":
                 data = (
                     next((x for x in signatures().splitlines() if f"def {q}(" in x), None)
@@ -322,7 +377,8 @@ class Access:
                 "parameters": v.parameters,
                 "source": source,
                 "orders": orders,
-                "warning": "Остановка не продаёт позицию. Локальная защита зависит от работы платформы.",
+                "warning": v.runtime_info.get("risk", {}).get("message", "")
+                + " Остановка не продаёт позицию. Локальная защита зависит от работы платформы.",
             }
 
     def execute(self, action, card):

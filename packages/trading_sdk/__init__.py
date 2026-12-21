@@ -24,6 +24,7 @@ from packages.domain.trading import (
     TradingInstrument,
     utc,
 )
+from packages.trading_sdk import risk
 from packages.trading_sdk.events import EventHub
 from packages.trading_sdk.ports import Authority, BrokerAdapter
 
@@ -78,6 +79,47 @@ class TradingSDK:
         if not hasattr(self._adapter, "get_capabilities"):
             return Capabilities()
         return self._call("get_capabilities")
+
+    def catalog(self, account, stage):
+        if not hasattr(self._adapter, "passport") or stage not in (
+            "plan",
+            "explain",
+            "intake",
+            "modify",
+        ):
+            return {}
+        self._call("check_rights", account)
+        p = self._call("passport")
+        permitted = self.get_capabilities().operations
+        return {
+            k: v
+            for k, v in p["operations"].items()
+            if k in permitted
+            and stage in v["stages"]
+            and v["mode"] in ("READ", "PREVIEW")
+            and v["effect"] == "none"
+            and (callable(getattr(Session, k, None)) or callable(getattr(self, k, None)))
+        }
+
+    def search_instruments(self, account, query):
+        require("search_instruments" in self.get_capabilities().operations)
+        self._call("check_rights", account)
+        return self._call("search", query)
+
+    def planning(self, account, iid):
+        if self.store and getattr(self.store, "account", None) not in (None, account):
+            raise SDKError("ACCOUNT_UNAVAILABLE")
+        return Session(
+            self,
+            Context(
+                account_id=account,
+                broker_id=self._adapter.name,
+                instrument_id=iid,
+                mandate_id="planning",
+                version_id="planning",
+                generation=1,
+            ),
+        )
 
     def get_instrument(self, instrument_id: InstrumentId) -> Instrument:
         require("get_instrument" in self.get_capabilities().operations)
@@ -202,6 +244,9 @@ class TradingSDK:
             set(types) <= {"BUY", "SELL"} and type(limit) is int and 1 <= limit <= 100,
             "INVALID_ORDER",
         )
+        if hasattr(self._adapter, "passport"):
+            require("get_operations" in self.get_capabilities().operations)
+            self._call("check_rights", account)
         key = (account, utc(start), utc(end), instrument_id, tuple(types), limit)
         page = self._call(
             "get_operations", account, utc(start), utc(end), instrument_id, types, cursor, limit
@@ -374,6 +419,15 @@ def operation(method):
             arithmetic.prec = 120
             try:
                 require(command in sdk.get_capabilities().operations)
+                if hasattr(sdk._adapter, "check_rights"):
+                    write = command in {
+                        "place_order",
+                        "place_stop_order",
+                        "replace_order",
+                        "cancel_order",
+                        "cancel_stop_order",
+                    }
+                    sdk._call("check_rights", self.context.account_id, write, write)
                 if command in (
                     "place_order",
                     "replace_order",
@@ -412,6 +466,7 @@ class Session:
     def __init__(self, sdk: TradingSDK, context: Context):
         self._sdk = sdk
         self._context = context
+        self.policy = {}
 
     @property
     def context(self):
@@ -488,7 +543,22 @@ class Session:
 
     def _available(self):
         position = self.get_position()
-        reserved = sum(
+        external = {}
+        if hasattr(self._sdk._adapter, "passport"):
+            known = {
+                x.external_id
+                for x in self._sdk._stops.values()
+                if not x.resolved and x.context.account_id == self.context.account_id
+            }
+            for row in self._sdk._call("active_stops", self.context.account_id):
+                if row["instrument_id"] != self.context.instrument_id:
+                    continue
+                key = row["external_id"]
+                if not key or row["lots"] <= 0 or external.get(key, row["lots"]) != row["lots"]:
+                    raise SDKError("RESERVE_UNCERTAIN")
+                if key not in known:
+                    external[key] = row["lots"]
+        reserved = sum(external.values()) + sum(
             x.lots
             for x in self._sdk._stops.values()
             if not x.resolved
@@ -574,26 +644,34 @@ class Session:
             if side == "BUY"
             else max(Decimal(0), (commission or Decimal(0)) - price * size)
         )
+        own_limit = 0
+        covered = True
         if side == "SELL":
-            require(self._available() >= units, "INSUFFICIENT_POSITION")
+            covered = self._available() >= units
+            if self.policy.get("scope") == "mandate":
+                require(risk.owned_lots(self) >= lots, "INSUFFICIENT_POSITION")
         if funds:
             balance = self.get_balance(instrument.currency)
-            committed = sum(
-                o.reserved_cash * (o.lots - o.filled_lots) / o.lots
-                for o in self._sdk._orders.values()
-                if o.context.account_id == self.context.account_id
-                and o.side == "BUY"
-                and o.status not in FINAL
-            )
-            require(
-                balance.complete and min(balance.available, balance.total - committed) >= funds,
-                "INSUFFICIENT_FUNDS",
-            )
+            covered = covered and risk.free_cash(self, balance) >= funds
         if "get_max_lots" in self.get_capabilities().operations:
-            require(
-                lots <= self.get_max_lots(side, None if market else price),
-                "INSUFFICIENT_FUNDS" if side == "BUY" else "INSUFFICIENT_POSITION",
+            own_limit = self.get_max_lots(side, None if market else price)
+            covered = covered and lots <= own_limit
+        if not covered:
+            reason = "INSUFFICIENT_FUNDS" if side == "BUY" else "INSUFFICIENT_POSITION"
+            own_only = (
+                not self.policy
+                or self.policy.get("own_only")
+                or side == "SELL"
+                and self.policy.get("scope") in ("account", "mandate")
             )
+            extra, error = risk.credit(self, side, order_type, price, own_only)
+            require(extra is not None, reason if error == "MARGIN_OFF" else error)
+            require(commission is not None or market, "MARGIN_UNKNOWN")
+            require(
+                "get_max_lots" in self.get_capabilities().operations and extra.lots >= own_limit,
+                "MARGIN_UNKNOWN",
+            )
+            require(lots <= extra.lots and funds <= extra.available, "MARGIN_LIMIT")
         return OrderPreview(
             side=side,
             order_type=order_type,
@@ -686,7 +764,7 @@ class Session:
             client_id=client_id,
             order_type=order_type,
             lot_size=preview.lot_size,
-            reserved_cash=preview.cost,
+            reserved_cash=max(preview.cost, preview.required_funds),
             replaces=old.order_id if old else None,
             side=side,
             limit_price=price,
@@ -912,6 +990,9 @@ class Session:
         require(expires_at is None or expires_at > now, "INVALID_STOP")
         i = self.get_instrument()
         require(i.can_sell and i.lot_size and i.price_step and i.currency == "RUB")
+        require(i.limit_available if price is not None else i.market_available, "TRADING_CLOSED")
+        if self.policy.get("scope") == "mandate":
+            require(risk.owned_lots(self) >= lots, "INSUFFICIENT_POSITION")
         require(
             not trigger % i.price_step and (price is None or not price % i.price_step),
             "INVALID_PRICE_STEP",

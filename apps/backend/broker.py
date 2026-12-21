@@ -37,6 +37,10 @@ class SelectAccount(Account):
     defer_reconciliation: StrictBool = False
 
 
+class Margin(Account):
+    enabled: StrictBool
+
+
 class Deposit(Account):
     amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
 
@@ -55,6 +59,7 @@ class BrokerStatus(Model):
     error: str | None
     endpoints: dict[str, str]
     selected_account: str | None = None
+    margin_enabled: bool = False
     sandbox: bool | None = None
     address: str | None = None
     accounts: dict[str, str] = Field(default_factory=dict)
@@ -141,6 +146,9 @@ class Broker:
                     address=a.address,
                     accounts=a.accounts.copy(),
                     selected_account=self.live.db.account,
+                    margin_enabled=self.live.db.margin_enabled(self.live.db.account)
+                    if self.live.db.account
+                    else False,
                     active=self._active(),
                     snapshots={
                         account: snapshot | {"recovered": self.recovered(self.live)}
@@ -385,6 +393,14 @@ def register_broker(app, broker):
             broker.once(request)
             e.adapter.deposit(body.account_id, body.amount)
             return broker.account(e, body.account_id)
+
+    @router.post("/margin")
+    def margin(request: Request, body: Margin):
+        with broker.scope(session_id(request)) as e:
+            if not body.account_id or body.account_id != e.db.account:
+                raise SDKError("ACCOUNT_UNAVAILABLE")
+            e.db.set_margin(body.account_id, body.enabled)
+            return {"enabled": body.enabled, "review": not body.enabled}
 
     @router.post("/account")
     def account(request: Request, body: SelectAccount):

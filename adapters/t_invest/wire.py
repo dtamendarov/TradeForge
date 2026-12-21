@@ -29,7 +29,7 @@ FIELDS = {
     "Money": "1 currency string 2 units int64 3 nano int32",
     "Time": "1 seconds int64 2 nanos int32",
     "Accounts": "1 accounts *Account",
-    "Account": "1 id string 3 name string 4 status int32",
+    "Account": "1 id string 3 name string 4 status int32 7 access_level int32",
     "Filter": "1 status int32",
     "AccountId": "1 account_id string",
     "Deposit": "1 account_id string 2 amount Money",
@@ -38,7 +38,7 @@ FIELDS = {
     "Match": "3 ticker string 4 class_code string 6 name string 7 uid string 10 instrument_kind int32 11 api_trade_available_flag bool",
     "Lookup": "1 id_type int32 3 id string",
     "Details": "1 instrument Instrument",
-    "Instrument": "2 ticker string 3 class_code string 5 lot int32 6 currency string 14 name string 15 exchange string 21 buy_available_flag bool 22 sell_available_flag bool 23 min_price_increment Quote 24 api_trade_available_flag bool 25 uid string 40 instrument_kind int32",
+    "Instrument": "2 ticker string 3 class_code string 5 lot int32 6 currency string 13 short_enabled_flag bool 14 name string 15 exchange string 21 buy_available_flag bool 22 sell_available_flag bool 23 min_price_increment Quote 24 api_trade_available_flag bool 25 uid string 40 instrument_kind int32",
     "PriceIds": "2 instrument_id *string",
     "Prices": "1 last_prices *Price",
     "Price": "2 price Quote 3 time Time 11 instrument_uid string",
@@ -55,8 +55,9 @@ FIELDS = {
     "Cancel": "1 account_id string 2 order_id string 3 order_id_type int32",
     "Stage": "1 price Money 2 quantity int64 3 trade_id string 5 execution_time Time",
     "MaxQuery": "1 account_id string 2 instrument_id string 3 price Quote",
-    "Limits": "1 currency string 2 buy_limits BuyLimits 4 sell_limits SellLimits",
-    "BuyLimits": "2 buy_max_lots int64 3 buy_max_market_lots int64",
+    "Margin": "1 liquid_portfolio Money 2 starting_margin Money 3 minimal_margin Money 4 funds_sufficiency_level Quote 5 amount_of_missing_funds Money 6 corrected_margin Money",
+    "Limits": "1 currency string 2 buy_limits BuyLimits 3 buy_margin_limits BuyLimits 4 sell_limits SellLimits 5 sell_margin_limits SellLimits",
+    "BuyLimits": "1 buy_money_amount Quote 2 buy_max_lots int64 3 buy_max_market_lots int64",
     "SellLimits": "1 sell_max_lots int64",
     "HistoryFilter": "1 account_id string 2 instrument_id string 6 from Time 7 to Time 11 cursor string 12 limit int32 13 operation_types *int32",
     "Operations": "1 has_next bool 2 next_cursor string 6 items *Operation",
@@ -107,6 +108,7 @@ def messages():
 
 MESSAGES = messages()
 METHODS = {
+    "GetMarginAttributes": ("Users", "AccountId", "Margin"),
     "GetAccounts": ("Users", "Filter", "Accounts"),
     "OpenSandboxAccount": ("Sandbox", "Empty", "AccountId"),
     "SandboxPayIn": ("Sandbox", "Deposit", "Empty"),
@@ -134,6 +136,8 @@ METHODS = {
 def routes(sandbox):
     result = {}
     for name, (service, request, response) in METHODS.items():
+        if sandbox and name == "GetMarginAttributes":
+            continue
         method = name
         if service == "Sandbox" and not sandbox:
             continue
@@ -180,6 +184,8 @@ class Transport:
         except grpc.RpcError as exc:
             code = exc.code()
             details = exc.details() or ""
+            if path.endswith("/GetMarginAttributes") and "30051" in details:
+                raise SDKError("MARGIN_DISABLED") from None
             if code == grpc.StatusCode.UNAUTHENTICATED or "40003" in details:
                 raise SDKError("BAD_TOKEN") from None
             if code == grpc.StatusCode.PERMISSION_DENIED or "40002" in details:

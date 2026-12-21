@@ -19,7 +19,9 @@ from packages.agent.provider import Budget, Provider
 from packages.agent.purchase import PURCHASE
 from packages.agent.report import Report
 from packages.domain.mandates import Problem
+from packages.mandate_runtime.v1.contract import parse
 
+from . import planning
 from .agent_access import Access, now
 from .lab import scenario
 
@@ -194,6 +196,7 @@ class Task:
             "instrument_id": access.iid,
             "answers": [],
         }
+        self.plan_snapshot = None
         self.facts = {}
         self.seen = set()
         self.started = monotonic()
@@ -359,7 +362,7 @@ class Task:
                     "OUTPUT_TOKEN_LIMIT": "Модель исчерпала длину одного ответа. Код не сохранён.",
                     "INVALID_RESPONSE": "Не удалось разобрать ответ модели. Повторите запрос.",
                     "MODEL_REQUEST_REJECTED": "Сервер модели отклонил запрос. Попробуйте новый диалог.",
-                }.get(code),
+                }.get(code, str(exc) if isinstance(exc, Problem) else None),
                 step=self.stage,
             )
         except Exception:  # noqa: BLE001 - never expose provider errors
@@ -500,8 +503,51 @@ class Task:
             stage = "generate"
             self.info["generator"] = "model"
         self.info["scenario"] = profile
+        if mode == "agent_v3" and not purchase:
+            self.context["execution_rules"] = planning.GUIDE
         while True:
             self.b.check()
+            if (
+                mode == "agent_v3"
+                and stage in ("intake", "plan", "generate")
+                and a.iid
+                and not purchase
+            ):
+                facts = await asyncio.to_thread(planning.plan, a, None)
+                self.plan_snapshot = facts
+                self.context["resources"] = facts
+                required = planning.constraints(
+                    self.ask.text,
+                    self.context["answers"],
+                    facts["position"],
+                    self.context.get("instrument", {}).get("data", {}).get("lot_size") or 1,
+                )
+                if required == "quantity":
+                    question = "Сколько лотов купить или использовать весь доступный лимит?"
+                    self.finish(
+                        "WAITING_INPUT",
+                        kind="CLARIFY",
+                        intent="generate",
+                        message=question,
+                        missing_fields=["quantity"],
+                        questions={"quantity": question},
+                    )
+                    return
+                if required is None:
+                    self.finish(
+                        "WAITING_INPUT",
+                        kind="CLARIFY",
+                        intent="generate",
+                        message=planning.SCOPE_PROMPT,
+                        missing_fields=["position_scope"],
+                        questions={"position_scope": planning.SCOPE_PROMPT},
+                    )
+                    return
+                self.context["required_execution"] = required
+                if set(required) == {"side", "lots", "repeats"} and required["side"] == "BUY":
+                    self.context["direct_execution"] = planning.policy(required)
+                elif required and stage == "generate" and not self.context.get("plan"):
+                    stage = "plan"
             self.enter(STAGES[stage])
             self.emit("stage", module=stage, module_hash=self.bundle.hashes[stage])
             with a.scope():
@@ -513,13 +559,14 @@ class Task:
                 stage,
                 self.bundle,
                 self.b,
-                lambda n, q: a.read(n, q, self.bundle),
+                lambda n, q, stage=stage: a.read(n, q, self.bundle, stage),
                 self.facts,
                 str(self.id),
                 str(self.ask.request_id),
                 self.capture if self.debug is not None else None,
             )
-            obj = await run_stage(self.svc.provider, deps, a.clean(self.context), self.history)
+            provider = await asyncio.to_thread(a.filtered_provider, self.svc.provider, stage)
+            obj = await run_stage(provider, deps, a.clean(self.context), self.history)
             self.b.check()
             with a.scope() as (_, m, v):
                 pass
@@ -591,6 +638,17 @@ class Task:
                 else:
                     continue
             if obj.kind == "PLAN":
+                approved = planning.check_plan(
+                    data["parameters"].get("execution"), self.context.get("required_execution", {})
+                )
+                if approved:
+                    facts = await asyncio.to_thread(planning.plan, a, approved)
+                    self.plan_snapshot = facts
+                    if facts["reason"] and not facts["can_wait"]:
+                        self.finish("BLOCKED", message=facts["reason"])
+                        return
+                    data["parameters"]["execution"] = approved
+                    data["message"] += " " + facts["message"]
                 self.context["plan"] = data
                 self.finish("WAITING_PLAN_APPROVAL", **data)
                 return
@@ -659,6 +717,18 @@ class Task:
                 self.emit("validation", artifact=artifact)
                 await asyncio.to_thread(static_check, obj.source)
                 body, lot = await asyncio.to_thread(a.prepare, obj)
+                expected_policy = self.context.get("plan", {}).get("parameters", {}).get(
+                    "execution"
+                ) or self.context.get("direct_execution")
+                if (
+                    not modify
+                    and stage != "copy"
+                    and parse(body.script).get("execution") != expected_policy
+                ):
+                    raise Problem(
+                        "INVALID_DEFINITION",
+                        "Условия execution должны совпадать с согласованным планом.",
+                    )
                 self.enter("TESTING")
                 covered = purchase is not None or (
                     profile != "smoke"

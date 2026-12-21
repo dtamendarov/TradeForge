@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 from packages.domain.mandates import Parameter, Problem
 from packages.domain.trading import SECONDS
 
+from .execution import policy
+
 HANDLERS = {
     "PRICE_UPDATED": "on_price",
     "CANDLE_OPENED": "on_candle_open",
@@ -31,7 +33,7 @@ LIFE = {
     "on_reconnect",
 }
 WORK = set(HANDLERS.values()) | {"on_timer", "on_schedule"}
-FIELDS = {"state", "parameters", "subscriptions", "timers", "schedules"}
+FIELDS = {"execution", "state", "parameters", "subscriptions", "timers", "schedules"}
 LIMIT = int(os.getenv("TF_CODE_BYTES", "262144"))
 STATE = int(os.getenv("TF_STATE_BYTES", "262144"))
 
@@ -144,13 +146,17 @@ def parse(source):
             except (TypeError, ValueError, RecursionError) as exc:
                 raise Problem("INVALID_DEFINITION", f"Нужен литерал · строка {n.lineno}") from exc
             require(
-                isinstance(fields[name], dict if name in {"parameters", "state"} else list),
+                isinstance(
+                    fields[name], dict if name in {"parameters", "state", "execution"} else list
+                ),
                 "Неверный тип декларации",
                 name,
                 n,
             )
     require({"parameters", "state"} <= fields.keys(), "Объявите parameters и state")
-    for k in FIELDS:
+    if "execution" in fields:
+        fields["execution"] = policy(fields["execution"])
+    for k in FIELDS - {"execution"}:
         fields.setdefault(k, [])
     fields.update(name=cls.name, methods=sorted(methods))
     fields["hash"] = sha256(

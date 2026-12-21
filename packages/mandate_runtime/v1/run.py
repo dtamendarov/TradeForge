@@ -1,6 +1,7 @@
 import os
 from collections import deque
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from threading import Lock
 from time import monotonic, sleep
 from uuid import uuid4, uuid5
@@ -11,6 +12,7 @@ from packages.domain.trading import FINAL, MARKET, Kind
 
 from .channel import Channel, connect
 from .contract import HANDLERS, WORK, validate_state
+from .execution import Window, evaluate, flush, preflight
 
 READ = {
     "get_position",
@@ -67,6 +69,12 @@ class Run:
         self.session = None
         self.event_at = None
         self.clocks = None
+        self.policy = spec.get("execution", {})
+        self.window = (
+            Window(self.policy["interval_seconds"]) if self.policy.get("interval_seconds") else None
+        )
+        self.signals = 0
+        self.exhausted = None
         self.channel = Channel(
             m.script, spec["name"], self.id, self.generation, getattr(manager, "connect", connect)
         )
@@ -86,6 +94,7 @@ class Run:
             generation=self.generation,
         )
         self.session = Session(self.e.sdk, ctx)
+        self.session.policy = self.policy
         self.instrument = self.e.sdk.get_instrument(self.m.instrument_id)
         self.account = {
             "id": self.m.account_id,
@@ -250,7 +259,49 @@ class Run:
                 self.note(name + " " + key)
                 self.e.db.commit()
             try:
+                if self.policy and name in PLACE:
+                    if name != "place_order" or self.exhausted or self.signal_used:
+                        raise SDKError("UNSUPPORTED_CAPABILITY")
+                    p = self.policy
+                    if p.get("repeats") and self.signals >= p["repeats"]:
+                        self.exhausted = "Выполнено заданное число повторений"
+                        return {"error": "LIMIT_REACHED", "status": "REJECTED"}
+                    try:
+                        price = (
+                            Decimal(str(args["limit_price"]))
+                            if args.get("limit_price") is not None
+                            else None
+                        )
+                    except InvalidOperation as exc:
+                        raise SDKError("INVALID_ORDER") from exc
+                    if (
+                        args.get("side") != p["side"]
+                        or args.get("order_type", "LIMIT") != p["order_type"]
+                        or price != (Decimal(p["limit_price"]) if p.get("limit_price") else None)
+                    ):
+                        raise SDKError("INVALID_ORDER")
+                    self.signal_used = True
+                    if pending(self.e, self.m):
+                        self.session.list_orders()
+                    f = evaluate(self.session, p)
+                    if f["reason"]:
+                        self.note(f["reason"])
+                        if f["shortfall"]:
+                            self.exhausted = f["reason"]
+                        return {
+                            "error": "INSUFFICIENT_FUNDS" if f["shortfall"] else "UNAVAILABLE",
+                            "status": "REJECTED",
+                        }
+                    if not f["lots"]:
+                        return {"error": "EMPTY_POSITION", "status": "REJECTED"}
+                    if "lots" in args and args["lots"] != f["lots"]:
+                        raise SDKError("INVALID_ORDER")
+                    args["lots"] = f["lots"]
                 result = getattr(self.session, name)(**args)
+                if self.policy and name in PLACE and result.status not in ("REJECTED", "UNKNOWN"):
+                    self.signals += 1
+                    if self.signals == self.policy.get("repeats"):
+                        self.exhausted = "Выполнено заданное число повторений"
                 if name in WRITE:
                     self.note(f"{key} {result.status}")
                 return result
@@ -264,6 +315,7 @@ class Run:
                 }
 
     def invoke(self, method, event=None, at=None, market=None, state=None):
+        self.signal_used = False
         self.method = method
         self.event_at = at
         self.commands = []
@@ -335,6 +387,7 @@ class Run:
                 if self.health():
                     return
                 try:
+                    preflight(self.e.sdk, self.m, self.spec)
                     self.session.list_stop_orders()
                     self.session.list_orders()
                     self.session.list_trades()
@@ -358,6 +411,21 @@ class Run:
                 except SDKError:
                     self.blocked = "DATA_GAP"
                     return
+            if self.window:
+                flush(self)
+            if self.exhausted:
+                if (
+                    not self.window
+                    and pending(self.e, self.m)
+                    and self.manager.mono() >= self.next_account
+                ):
+                    self.next_account = self.manager.mono() + 5
+                    self.session.list_orders()
+                if not pending(self.e, self.m) and not (
+                    self.window and self.window.due is not None
+                ):
+                    self.manager.end(self, Status.COMPLETED, self.exhausted)
+                return
             for name in self.clocks.skipped:
                 self.method = "on_schedule"
                 self.note("DST_SKIP " + name)
@@ -381,7 +449,19 @@ class Run:
                     for message in self.logs:
                         self.note(message)
                     self.e.db.commit()
-                if self.finish and not pending(self.e, self.m):
+                if self.window:
+                    flush(self)
+                if self.exhausted:
+                    if not pending(self.e, self.m) and not (
+                        self.window and self.window.due is not None
+                    ):
+                        self.manager.end(self, Status.COMPLETED, self.exhausted)
+                    return
+                if (
+                    self.finish
+                    and not pending(self.e, self.m)
+                    and not (self.window and self.window.due is not None)
+                ):
                     self.manager.end(self, Status.COMPLETED, self.finish)
                     return
         except Exception as exc:  # noqa: BLE001 - isolate handler failures

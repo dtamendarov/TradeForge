@@ -427,7 +427,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
        : m
          ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
    ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
-   ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason])}</small>` : ""}
+   ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason] || v.finish_reason)}</small>` : ""}
    <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
    ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
    <section class="bottom">${journal(s, c)}</section>`
@@ -554,6 +554,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const spec = v.runtime_info?.spec || {};
     return `<p>${esc(s.broker?.connected ? environment(s.broker) : "Mock")} · ${esc(accountName(m.account_id))} · ${esc(m.ticker)} · v${v.version}</p>
     <p>${esc(m.description)}</p><p>${m.parameter_schema.map((p) => esc(p.name + " · " + show(p, v.parameters[p.key]))).join("<br>")}</p>
+    ${v.runtime_info?.risk?.message ? `<p class="warning">${esc(v.runtime_info.risk.message)}</p>` : ""}
     <p>Подписки и расписание</p><pre>${esc(JSON.stringify([...(spec.subscriptions || []), ...(spec.timers || []), ...(spec.schedules || [])], null, 2))}</pre>
     <p>Алгоритм может многократно покупать и продавать, заменять и отменять заявки, выставлять и отменять брокерские стопы. Ошибка в коде может привести к убытку. Рекомендуется отдельный счёт.</p>
     <p class="warning">Локальный стоп проверяет алгоритм. При остановке TradeForge проверка цены прекращается. Выставленные заявки могут остаться у брокера. Брокерский стоп действует по условиям брокера.</p>`;
@@ -1228,6 +1229,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       ${
         s.account
           ? `<label>Счёт${choice("brokerAccount", "Выбор счёта", accounts(s), s.account)}</label>
+      <label class="demo"><input name="margin" type="checkbox" ${b.margin_enabled ? "checked" : ""}>Маржинальная торговля</label>
+      <p>Разрешает покупки в долг и короткие продажи в пределах подтверждённых лимитов брокера. Возможны рост убытков и принудительное закрытие позиций. Услуга у брокера не подключается. Без подтверждения доступны только покрытые сделки.</p>
+      ${btn("saveMargin", "Сохранить настройку", "box write")}
       ${balanceView(s, x)}${list("Ранее отправленные", x?.recovered)}${list("Внешние заявки", x?.external)}
       ${btn("reload", "Обновить счёт", "box write")}`
           : s.settings.accounts.length
@@ -1242,6 +1246,12 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           const r = await brokerCall("open");
           if (fail(r)) return;
           return brokerPanel();
+        }
+        if (act === "saveMargin") {
+          const enabled = ask("[name=margin]").checked;
+          if (fail(await brokerCall("margin", { account_id: s.account, enabled }))) return;
+          brokerPanel();
+          return notice(enabled ? "Настройка сохранена. Доступность проверяется перед каждой сделкой." : "Заём запрещён. Проверьте ранее выставленные заявки и поручения. Позиции и защита не изменены.");
         }
         if (act === "deposit") {
           const amount = normalized(ask("[name=amount]").value);

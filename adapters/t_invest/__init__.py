@@ -1,16 +1,16 @@
 """T-Invest gRPC integration. Only normalized values leave this package."""
 
+from collections import deque
 from datetime import UTC, datetime
 from decimal import Decimal
+from threading import Lock
+from time import monotonic, sleep
 from uuid import UUID
 
 from packages.domain import AdapterUnavailable, SDKError
 from packages.domain.trading import (
     MARKET,
-    SECONDS,
     Balance,
-    Capabilities,
-    Kind,
     Position,
     Quote,
     Status,
@@ -19,6 +19,7 @@ from packages.domain.trading import (
 
 from .account import AccountMethods
 from .market import MarketFeed
+from .passport import RATE, capabilities, passport
 from .values import amount as amount
 from .values import decimal, instant
 from .wire import Transport, routes
@@ -38,6 +39,7 @@ STATES = {
 
 class Share(TradingInstrument):
     venue: str
+    short_enabled: bool = False
 
 
 class TInvest(AccountMethods):
@@ -57,6 +59,10 @@ class TInvest(AccountMethods):
         self._token = token
         self._orders = {}
         self.executions = {}
+        self.rights = {}
+        self._rates = deque()
+        self._rate_lock = Lock()
+        self._cooldown = 0
         self.accounts = {}
         self.balances = {}
 
@@ -73,65 +79,46 @@ class TInvest(AccountMethods):
             raise SDKError("BAD_TOKEN")
         if method not in self._routes:
             raise SDKError("UNSUPPORTED_CAPABILITY")
+        with self._rate_lock:
+            t = monotonic()
+            while self._rates and t - self._rates[0] >= 60:
+                self._rates.popleft()
+            if t < self._cooldown or len(self._rates) >= RATE["per_minute"]:
+                raise SDKError("RATE_LIMIT")
+            if len(self._rates) >= RATE["requests"]:
+                delay = self._rates[-RATE["requests"]] + RATE["window_seconds"] - t
+                if delay > 0:
+                    sleep(delay)
+                    t = monotonic()
+            self._rates.append(t)
         path, request, response = self._routes[method]
         try:
             return self._channel(path, request(**kwargs), response, self._token)
         except SDKError as exc:
+            if exc.code == "RATE_LIMIT":
+                self._cooldown = monotonic() + RATE["cooldown_seconds"]
             if exc.code == "BAD_TOKEN":
                 self.close()
             raise
         except Exception:  # noqa: BLE001 - never expose transport messages
             raise AdapterUnavailable from None
 
+    def passport(self):
+        return passport(self.sandbox)
+
     def get_capabilities(self):
-        return Capabilities(
-            operations=frozenset(
-                {
-                    "get_instrument",
-                    "list_trades",
-                    "get_accounts",
-                    "get_positions",
-                    "get_portfolio",
-                    "get_operations",
-                    "get_max_lots",
-                    "replace_order",
-                    "place_stop_order",
-                    "get_stop_order",
-                    "list_stop_orders",
-                    "cancel_stop_order",
-                    "get_last_price",
-                    "subscribe",
-                    "unsubscribe",
-                    "get_candles",
-                    "get_balance",
-                    "get_position",
-                    "preview_order",
-                    "place_order",
-                    "get_order",
-                    "cancel_order",
-                    "list_orders",
-                }
-            ),
-            order_types=frozenset({"LIMIT", "MARKET"}),
-            sides=frozenset({"BUY", "SELL"}),
-            native_replace=True,
-            stop_types=frozenset({"STOP_LOSS", "STOP_LIMIT"}),
-            stop_terms=frozenset({"GTC", "GTD"}),
-            client_lookup=True,
-            subscriptions=frozenset(Kind),
-            intervals=frozenset(SECONDS),
-            history_intervals=frozenset(SECONDS),
-            stream_intervals=frozenset(SECONDS),
-            close_confirmation="history",
-            source="exchange",
-            max_streams=100,
-            heartbeat_seconds=180,
-            page_size=1000,
-            page_budget=16,
-        )
+        return capabilities(self)
+
+    def check_rights(self, account, write=False, refresh=False):
+        if refresh:
+            self.load_accounts()
+        self.check_account(account)
+        if self.rights.get(account) not in ((1,) if write else (1, 2)):
+            raise SDKError("PERMISSION_DENIED")
 
     def load_accounts(self):
         rows = self._rpc("GetAccounts", status=2).accounts
+        self.rights = {a.id: a.access_level for a in rows if a.status == 2}
         self.accounts = {a.id: a.name or "Счёт" for a in rows if a.status == 2 and a.id}
         return self.accounts
 
@@ -175,12 +162,15 @@ class TInvest(AccountMethods):
         return Share(
             instrument_id=i.uid,
             ticker=i.ticker,
+            short_enabled=i.short_enabled_flag,
             name=i.name,
             venue=i.exchange + " · " + i.class_code,
             currency="RUB",
             lot_size=i.lot,
             price_step=decimal(i.min_price_increment),
-            can_sell=i.sell_available_flag and status.api_trade_available_flag,
+            can_sell=i.sell_available_flag
+            and i.api_trade_available_flag
+            and status.api_trade_available_flag,
             market_available=status.market_order_available_flag,
             limit_available=status.limit_order_available_flag,
             can_buy=i.buy_available_flag

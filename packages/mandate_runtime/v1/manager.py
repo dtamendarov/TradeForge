@@ -8,6 +8,7 @@ from packages.mandate_engine import Engine
 from .channel import Channel, connect
 from .clock import Clocks
 from .contract import HANDLERS, definition, resolve
+from .execution import preflight
 from .run import STOP, Run, pending
 
 
@@ -68,7 +69,12 @@ class Manager:
                 raise Problem(
                     "RUNTIME_UNAVAILABLE", "Изоляция недоступна или загрузка класса отклонена"
                 ) from exc
-            info = {"spec": spec, "confirmation": str(uuid4()), "revision": rev + 1}
+            info = {
+                "risk": preflight(e.sdk, m, spec),
+                "spec": spec,
+                "confirmation": str(uuid4()),
+                "revision": rev + 1,
+            }
         Engine.configure(e, mid, vid, rev, params)
         v.runtime_info = info
         return e.read(mid)
@@ -97,6 +103,15 @@ class Manager:
             spec = resolve(m, v.parameters, e.sdk.get_capabilities())
             if spec != v.runtime_info["spec"]:
                 raise Problem("STALE_REVISION", "Повторите проверку")
+            current = preflight(e.sdk, m, spec)
+            if (
+                current
+                and current["margin_enabled"]
+                and not v.runtime_info.get("risk", {}).get("margin_enabled")
+            ):
+                raise Problem(
+                    "STALE_REVISION", "Изменились условия займа. Повторите проверку версии."
+                )
             if old and pending(e, old.m):
                 raise Problem(
                     "ACTIVE_MANDATE_CONFLICT", "Открытые заявки", {"objects": pending(e, old.m)}

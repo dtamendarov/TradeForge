@@ -317,3 +317,23 @@ def test_account_and_market_purchase(studio, theme):
     click("Подтвердить покупку")
     expect(page.locator("#orders")).to_contain_text("Выставлена")
     assert len(wire.orders) == 1
+
+
+def test_margin_preference_ui(studio):
+    page, wire = studio
+    page.locator("header [data-act=broker]").click()
+    page.locator("[name=token]").fill("fixture")
+    page.get_by_role("button", name="Подключить песочницу").click()
+    page.locator("[name=brokerAccount]").select_option("account-101")
+    toggle = page.get_by_role("checkbox", name="Маржинальная торговля")
+    expect(toggle).not_to_be_checked()
+    toggle.check()
+    page.get_by_role("button", name="Сохранить настройку").click()
+    expect(page.get_by_text("Настройка сохранена.", exact=False)).to_be_visible()
+    page.reload()
+    page.locator("header [data-act=broker]").click()
+    expect(toggle).to_be_checked()
+    toggle.uncheck()
+    page.get_by_role("button", name="Сохранить настройку").click()
+    expect(page.get_by_text("Заём запрещён.", exact=False)).to_be_visible()
+    assert not wire.orders

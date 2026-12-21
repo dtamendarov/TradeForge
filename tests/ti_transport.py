@@ -48,7 +48,12 @@ class Exchange:
         if name == "GetAccounts":
             return response(
                 accounts=[
-                    {"id": x, "name": "Основной" if x == A else "Второй", "status": 2}
+                    {
+                        "id": x,
+                        "name": "Основной" if x == A else "Второй",
+                        "status": 2,
+                        "access_level": 1,
+                    }
                     for x in self.accounts
                 ]
             )

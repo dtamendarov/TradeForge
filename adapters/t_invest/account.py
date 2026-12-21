@@ -23,7 +23,19 @@ class AccountMethods:
         self.load_accounts()
         return tuple(Account(id=k, name=v, status="OPEN") for k, v in self.accounts.items())
 
-    def get_max_lots(self, account, iid, side, price):
+    def margin_status(self, account):
+        if self.sandbox:
+            return "unknown"
+        try:
+            self.check_rights(account)
+            self._rpc("GetMarginAttributes", account_id=account)
+        except SDKError as exc:
+            if exc.code == "MARGIN_DISABLED":
+                return "disabled"
+        # v1 returns indicators only. No verified positive subscription flag.
+        return "unknown"
+
+    def limits(self, account, iid, price):
         self.check_account(account)
         reply = self._rpc(
             "GetMaxLots",
@@ -31,9 +43,32 @@ class AccountMethods:
             instrument_id=iid,
             **({"price": amount(price)} if price else {}),
         )
-        if side == "SELL":
-            return reply.sell_limits.sell_max_lots
-        return reply.buy_limits.buy_max_lots if price else reply.buy_limits.buy_max_market_lots
+        if reply.currency and reply.currency.upper() != "RUB":
+            raise SDKError("ADAPTER_UNAVAILABLE")
+
+        def lots(key):
+            if not reply.HasField(key):
+                return None
+            x = getattr(reply, key)
+            n = (
+                x.sell_max_lots
+                if key.startswith("sell")
+                else x.buy_max_lots
+                if price
+                else x.buy_max_market_lots
+            )
+            return n if n >= 0 else None
+
+        return {
+            key: lots(key)
+            for key in ("buy_limits", "sell_limits", "buy_margin_limits", "sell_margin_limits")
+        }
+
+    def get_max_lots(self, account, iid, side, price):
+        n = self.limits(account, iid, price)[side.lower() + "_limits"]
+        if n is None:
+            raise SDKError("ADAPTER_UNAVAILABLE")
+        return n
 
     def get_positions(self, account):
         return tuple(

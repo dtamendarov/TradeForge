@@ -149,6 +149,10 @@ class Database:
         elif version != 2:
             raise StorageError("Несовместимая версия базы. Восстановите резервную копию.")
 
+        c.execute("""CREATE TABLE IF NOT EXISTS margin_settings(
+            profile TEXT NOT NULL REFERENCES profiles(id), account TEXT NOT NULL,
+            enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(profile,account))""")
+
     def mac(self, uid):
         return hmac.digest(self.key, ("TradeForge installation v1:" + uid).encode(), "sha256")
 
@@ -200,6 +204,26 @@ class SQLiteStore(MemoryStore):
         self.saved = {}
         self.saved_generations = {}
         self.recorded = set()
+
+    def margin_enabled(self, account):
+        if account != self.account:
+            return False
+        with self.database.transaction() as c:
+            row = c.execute(
+                "SELECT enabled FROM margin_settings WHERE profile=? AND account=?",
+                (self.profile, account),
+            ).fetchone()
+            return bool(row and row[0] == 1)
+
+    def set_margin(self, account, enabled):
+        if account != self.account or type(enabled) is not bool:
+            raise ValueError("account")
+        with self.lock, self.database.transaction() as c:
+            c.execute(
+                """INSERT INTO margin_settings VALUES(?,?,?)
+                ON CONFLICT(profile,account) DO UPDATE SET enabled=excluded.enabled""",
+                (self.profile, account, int(enabled)),
+            )
 
     def occupied(self, key):
         with self.database.transaction() as c:

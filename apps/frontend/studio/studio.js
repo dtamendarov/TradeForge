@@ -395,7 +395,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       fieldName = focused?.name,
       start = focused?.selectionStart,
       end = focused?.selectionEnd;
-    const openDetails = all("details:not([data-step])").map((el) => el.open);
+    const openDetails = all("details:not([data-step]):not([data-check])").map((el) => el.open);
+    const checks = new Map(all("details[data-check]").map((el) => [el.dataset.check, el.open]));
     const expandedSteps = new Set(all("details[data-step][open]").map((el) => el.dataset.step));
     ui.className = [
       s.agent ? "fullAgent" : "studioView",
@@ -452,7 +453,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if ($("#chat")) $("#chat").scrollTop = chat.scroll || 0;
     if ($("#content") && t?.scroll != null) $("#content").scrollTop = t.scroll;
     resize();
-    all("details:not([data-step])").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details:not([data-step]):not([data-check])").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details[data-check]").forEach((el) => {
+      if (checks.has(el.dataset.check)) el.open = checks.get(el.dataset.check);
+    });
     all("details[data-step]").forEach((el) => (el.open = expandedSteps.has(el.dataset.step)));
     const target = fieldKey
       ? all("[data-field]").find((el) => el.dataset.field === fieldKey)
@@ -626,7 +630,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   <label>Инструмент${choice(
     "instrument_id",
     "Инструмент",
-    (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id]),
+    (!create && !x.instrument_id ? [["", x.ticker || "Без тикера"]] : (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id])),
     x.instrument_id,
   )}</label></div>
   ${
@@ -862,7 +866,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     }
     chat.active = done ? null : task.task_id;
     chat.waiting = polling;
-    if (done && r.object?.empty) {
+    if (done && (r.object?.bind || r.object?.empty)) {
       const { m, v } = linked(s, { account: chat.account, mid: r.object.mandate_id, vid: r.object.version_id });
       if (m && v) s.dialogs.bind(chat, m.id, v.id, true);
     }
@@ -1044,63 +1048,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (!t?.buffer?.dirty) return go();
     guard(go, { m, t, v: version(m, t.vid), b: t.buffer });
   }
-  async function applyProposal(chat, msg, choiceId) {
+  async function applyProposal(chat, msg) {
     if (msg.busy || msg.done || !msg.changes.length || !s.online || !s.demo) return;
     const { m, v: origin } = linked(s, msg);
     if (!m || validateProposal(msg, m)) return render();
-    if (s.tabs.get(m.id)?.buffer?.dirty) return guardTarget(m, () => applyProposal(chat, msg, choiceId));
-    let target = version(m, msg.target || choiceId);
-    if (!target && !choiceId && editable(origin)) target = origin;
-    const drafts = m.versions.filter(editable);
-    if (!target && !choiceId && drafts.length) {
-      dialog(
-        "Выберите черновик",
-        drafts.map((x) => btn(x.id, versionLabel(x), "box write")).join("") +
-          btn("new", "Создать новый", "box write"),
-        (id) => {
-          modal.close();
-          applyProposal(chat, msg, id);
-        },
-      );
-      return;
-    }
-    if (target && !editable(target)) return notice("Версия уже недоступна для изменения.");
+    if (s.tabs.get(m.id)?.buffer?.dirty) return guardTarget(m, () => applyProposal(chat, msg));
+    if (!editable(origin)) return notice("Версия доступна только для чтения.");
+    const target = origin;
     msg.busy = true;
     msg.error = "";
     msg.issues = {};
     render();
     try {
-      let card = m;
-      if (!target) {
-        const result = await request(
-          "versions",
-          { revision: m.revision, source_version_id: origin.id },
-          m,
-          origin,
-        );
-        if (result?.data.code === "UNKNOWN_RESULT") {
-          card = linked(s, msg).m;
-          const created = card?.versions.filter(
-            (x) => x.parent_version_id === origin.id && !version(m, x.id) && x.status === "DRAFT",
-          );
-          if (created?.length !== 1) {
-            msg.error = result.data.message;
-            return;
-          }
-          target = created[0];
-          msg.target = target.id;
-          msg.revision = card.revision;
-          msg.error = result.data.message + " Создана v" + target.version + ".";
-          return;
-        }
-        if (!result?.ok) {
-          msg.error = result?.data.message;
-          return;
-        }
-        card = result.data;
-        target = card.versions.at(-1);
-        msg.revision = card.revision;
-      }
+      const card = m;
       msg.target = target.id;
       const parameters = {
         ...target.parameters,
@@ -2054,15 +2014,26 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "more":
         return dialog(
           "Меню поручения",
-          (!m.locked_at ? btn("edit", "Редактировать определение", "box write") : "") +
+          (!m.locked_at && !m.definition_fixed && m.versions.every(editable) ? btn("edit", "Редактировать определение", "box write") : "") +
             btn("copy", "Создать копию", "box write"),
           (act) => {
             modal.close();
             guard(() => form(act));
           },
         );
-      case "new":
-        return guard(() => mutate("versions", { source_version_id: v.id }, context(s)));
+      case "history": {
+        return request("history", {}, m, v).then((r) => {
+        if (!fail(r, c))
+          dialog("История ревизий", r.data.map((x) =>
+            `<p>v${esc(x.version)} · №${esc(x.revision)} · ${x.author === "agent" ? "Агент" : "Пользователь"} · ${esc(x.at)}</p>`
+          ).join("") || "Нет ревизий");
+        });
+      }
+      case "new": {
+        const existing = m.versions.find(editable);
+        if (existing) return guard(() => showCard(m, existing.id));
+        return guard(() => mutate("versions", { source_version_id: m.versions.at(-1).id }, context(s)));
+      }
       case "save":
         return save(c);
       case "validate":

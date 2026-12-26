@@ -13,24 +13,9 @@ from packages.domain.trading import FINAL, MARKET, Kind
 from .channel import Channel, connect
 from .contract import HANDLERS, WORK, validate_state
 from .execution import Window, evaluate, flush, preflight
+from .failure import diagnostic
+from .sdk_registry import PLACE, READ, WRITE
 
-READ = {
-    "get_position",
-    "get_balance",
-    "get_portfolio",
-    "get_positions",
-    "get_max_lots",
-    "preview_order",
-    "get_order",
-    "list_orders",
-    "list_trades",
-    "list_stop_orders",
-    "get_stop_order",
-    "execution_summary",
-    "get_instrument",
-}
-PLACE = {"place_order", "replace_order", "place_stop_order"}
-WRITE = PLACE | {"cancel_order", "cancel_stop_order"}
 QUEUE = int(os.getenv("TF_RUN_QUEUE", "1000"))
 TIME = float(os.getenv("TF_HANDLER_SECONDS", "15"))
 STOP = float(os.getenv("TF_STOP_SECONDS", "2"))
@@ -222,6 +207,22 @@ class Run:
         )
 
     def rpc(self, name, args):
+        result = self._dispatch(name, args)
+        if name in READ | WRITE:
+            status = (
+                result.get("status")
+                if isinstance(result, dict)
+                else getattr(result, "status", None)
+            )
+            error = (
+                result.get("error") if isinstance(result, dict) else getattr(result, "reason", None)
+            )
+            self.sdk_failure = (
+                {"status": status, "error": error} if status in {"REJECTED", "UNKNOWN"} else None
+            )
+        return result
+
+    def _dispatch(self, name, args):
         if (
             name == "log"
             and set(args) == {"level", "message"}
@@ -321,6 +322,7 @@ class Run:
     def invoke(self, method, event=None, at=None, market=None, state=None):
         self.signal_used = False
         self.method = method
+        self.sdk_failure = None
         self.event_at = at
         self.commands = []
         self.logs = []
@@ -475,6 +477,7 @@ class Run:
                 ) or (isinstance(exc, ValueError) and str(exc) in {"WORKER_LOST", "INVALID_FRAME"})
                 code = "HANDLER_TIMEOUT" if isinstance(exc, TimeoutError) else "HANDLER_FAILED"
                 failed = getattr(self, "method", "prepare")
+                details = diagnostic(self, exc, failed)
                 self.blocked = code
                 if not isinstance(exc, TimeoutError):
                     self.callback(
@@ -483,7 +486,7 @@ class Run:
                             "category": code,
                             "method": failed,
                             "event": self.n,
-                            "message": type(exc).__name__,
+                            "message": details["error_message"],
                         },
                     )
                 self.manager.end(
@@ -492,6 +495,7 @@ class Run:
                     f"{code} {failed} {TIME}s"
                     if isinstance(exc, TimeoutError)
                     else f"{code} {failed}",
+                    details=details,
                 )
         finally:
             self.lock.release()

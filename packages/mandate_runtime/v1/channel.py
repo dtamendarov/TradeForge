@@ -27,6 +27,14 @@ def connect():
     return sock
 
 
+class HandlerError(ValueError):
+    def __init__(self, kind, message, line):
+        super().__init__("HANDLER_ERROR")
+        self.kind = kind
+        self.message = message
+        self.line = line
+
+
 class Channel:
     def __init__(self, source, name, run, generation, factory=connect):
         self.socket = factory()
@@ -76,7 +84,11 @@ class Channel:
         ):
             raise ValueError("INVALID_FRAME")
         if "error" in msg:
-            raise ValueError("HANDLER_ERROR")
+            kind = msg["error"]
+            message = msg.get("message", "")
+            if not isinstance(kind, str) or not kind.isidentifier() or not isinstance(message, str):
+                raise ValueError("INVALID_FRAME")
+            raise HandlerError(kind[:64], message[:2048], msg.get("line"))
         return msg
 
     def call(self, request, rpc, timeout):
@@ -87,7 +99,12 @@ class Channel:
             self.limit()
             if msg.keys() == {"state"}:
                 return msg["state"]
+            line = msg.pop("line", None)
             if msg.keys() != {"method", "args"} or not isinstance(msg["args"], dict):
                 raise ValueError("INVALID_FRAME")
-            self.send({"reply": rpc(msg["method"], msg["args"])})
+            try:
+                reply = rpc(msg["method"], msg["args"])
+            except (TypeError, ValueError, KeyError, AttributeError) as exc:
+                raise HandlerError(type(exc).__name__, str(exc), line) from exc
+            self.send({"reply": reply})
         raise ValueError("CALL_LIMIT")

@@ -139,6 +139,8 @@ def test_types(api):
     schema.append({"key": "e", "name": "e", "type": "enum", "options": ["A", "B"]})
     m = ready(api, parameter_schema=schema, parameters={"i": 0, "b": False, "e": "B"})
     assert m["versions"][0]["parameters"] == {"i": 0, "b": False, "d": "1.20", "e": "B"}
+    command(api, m, "", expected=409, parameters={"i": 5})
+    m = clone(api, m)
     for bad in [{"i": False}, {"e": "C"}, {"b": 1}]:
         command(api, m, "", expected=422, parameters=bad)
     for invalid in [[STEP, STEP], [STEP | {"default": "25"}]]:
@@ -168,7 +170,7 @@ def test_switch(api):
         "next_buy": "311.55",
         "stop_level": "306.90",
     }
-    m = command(api, clone(api, m), "validate")
+    m = clone(api, m)
     m = command(api, m, "", parameters={"step": "0.3", "stop": "1.5"})
     assert m["versions"][1]["status"] == "DRAFT"
     command(api, m, "start", expected=409)
@@ -318,9 +320,10 @@ def test_stop(api, monkeypatch):
 
 def test_first_failure(api, monkeypatch):
     m = ready(api)
-    m = api.patch(url(m), json={"revision": m["revision"], "script": "edited"}).json()
-    assert m["versions"][0]["status"] == "DRAFT"
-    m = command(api, m, "validate")
+    assert (
+        api.patch(url(m), json={"revision": m["revision"], "script": "edited"}).status_code == 409
+    )
+    assert api.get(url(m)).json() == m
 
     def unavailable(*args):
         raise RuntimeError
@@ -330,7 +333,8 @@ def test_first_failure(api, monkeypatch):
     m = api.get(url(m)).json()
     assert not m["locked_at"] and m["versions"][0]["status"] == "READY"
     changed = api.patch(url(m), json={"revision": m["revision"], "parameter_schema": []}).json()
-    assert "step" in changed["versions"][0]["issues"]
+    assert changed["code"] == "MANDATE_LOCKED"
+    assert api.get(url(m)).json() == m
 
 
 @pytest.mark.parametrize("terminal", ["COMPLETED", "FAILED", "CANCELLED"])
@@ -378,8 +382,9 @@ def test_snapshot_and_older_parent(api):
     ).json()
     m = command(api, m, "validate")
     m = command(api, m, "replace", **owner(m))
-    assert m["versions"][2]["changes"][0]["previous"] == "1"
-    assert m["versions"][2]["state"]["next_buy"] == "402.00"
+    assert m["versions"][2]["parent_version_id"] == m["versions"][1]["id"]
+    assert m["versions"][2]["changes"] == []
+    assert m["versions"][2]["state"]["next_buy"] == "404.00"
 
 
 def test_sdk_22_engine_switch_and_stop():

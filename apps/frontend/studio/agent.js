@@ -253,7 +253,7 @@ function resultBody(s, msg) {
             : "")
         : "") +
       actions(
-        (enabled && !problem && m
+        (enabled && !problem && m && editable(v)
           ? btn(
               "apply",
               msg.target ? "Повторить сохранение" : "Применить к черновику",

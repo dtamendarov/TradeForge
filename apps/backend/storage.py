@@ -149,6 +149,13 @@ class Database:
         elif version != 2:
             raise StorageError("Несовместимая версия базы. Восстановите резервную копию.")
 
+        c.execute("""CREATE TABLE IF NOT EXISTS draft_history(
+            mandate TEXT, revision INTEGER, version INTEGER, author TEXT, at TEXT, snapshot TEXT,
+            PRIMARY KEY(mandate,revision))""")
+        c.execute("""CREATE TABLE IF NOT EXISTS agent_calls(
+            id INTEGER PRIMARY KEY, timestamp TEXT, conversation_id TEXT, run_id TEXT, tool TEXT,
+            args TEXT, result TEXT, error TEXT, mandate_id TEXT, mandate_version INTEGER,
+            revision INTEGER, author TEXT, prompt TEXT)""")
         c.execute("""CREATE TABLE IF NOT EXISTS margin_settings(
             profile TEXT NOT NULL REFERENCES profiles(id), account TEXT NOT NULL,
             enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(profile,account))""")
@@ -242,6 +249,14 @@ class SQLiteStore(MemoryStore):
         )
         for mid, raw in rows.fetchall():
             m = Mandate.model_validate_json(raw)
+            if not m.definition_fixed:
+                m.definition_fixed = bool(
+                    m.locked_at
+                    or c.execute(
+                        "SELECT 1 FROM events WHERE mandate=? AND json_extract(data,'$.after')='READY' LIMIT 1",
+                        (mid,),
+                    ).fetchone()
+                )
             for data, snapshot in c.execute(
                 "SELECT data,snapshot FROM versions WHERE mandate=? ORDER BY number", (mid,)
             ):
@@ -308,6 +323,27 @@ class SQLiteStore(MemoryStore):
                     m.model_dump_json(exclude={"script_hash", "versions"}),
                 ),
             )
+            event = next(
+                (
+                    x
+                    for x in reversed(events)
+                    if x.mandate_id == m.id and x.after == Status.DRAFT and x.result == "ok"
+                ),
+                None,
+            )
+            if event:
+                draft = m.find(event.version_id)
+                record = {
+                    "title": m.name,
+                    "description": m.description,
+                    "code": m.script,
+                    "ticker": m.ticker,
+                    "params": draft.parameters,
+                }
+                c.execute(
+                    "INSERT OR IGNORE INTO draft_history VALUES(?,?,?,?,?,?)",
+                    (mid, m.revision, draft.version, event.actor, instant, canonical(record)),
+                )
             for v in m.versions:
                 vid = str(v.id)
                 facts = (v.execution or {}).copy()

@@ -64,12 +64,7 @@ def test_mandate_ui(page):
     click(page, "Проверить версию")
     expect(page.locator(".headline")).to_contain_text("v1 · В работе")
     expect(page.locator(".headline")).to_contain_text("v2 · Готова")
-    step.fill("21")
-    expect(page.get_by_text("Перевести в работу", exact=True)).to_have_count(0)
-    click(page, "Проверить версию")
-    expect(page.locator(".parameter .error").first).to_contain_text("Максимум")
-    step.fill("0,3")
-    click(page, "Проверить версию")
+    expect(step).to_be_disabled()
     click(page, "Перевести в работу")
     click(page, "Заменить v1 на v2")
     expect(page.locator(".headline")).to_contain_text("v2 · В работе")
@@ -752,6 +747,13 @@ def test_agent_parameter_editor():
               {key:"limit_price",name:"Цена",type:"decimal",required:true}],
             versions:[{version:1,id:"v",status:"DRAFT",parameters:{},issues:{},runtime_info:{},state:{},generation_info:{},runtime_info:{},
               generation_info:{validation:{lot_size:10}}}]}
+          window.showFailure=()=>{
+            card.check={ok:false,errors:1,warnings:0,items:[{rule:"S2",level:"error",line:19,message:"price_type",hint:"Используйте order_type."}]}
+            card.versions[0].status="FAILED"
+            card.versions[0].runtime_info.failure={error_message:"<b>ошибка</b>",handler:"on_timer",line:19,error_type:"TypeError"}
+            card.revision++
+            deliver()
+          }
           window.calls=[]
           function deliver(command={},reply){
             const data={id:command.id,agent_status:"READY",online:true,accounts:["a"],instruments:[],cards:[structuredClone(card)],
@@ -788,15 +790,17 @@ def test_agent_parameter_editor():
         click(page, "Запустить")
         expect(page.locator("dialog")).to_contain_text("Подтвердить запуск")
         page.keyboard.press("Escape")
-        lots.fill("3")
-        expect(page.locator("[data-act=start]")).to_have_count(0)
-        expect(page.locator("#fields")).to_contain_text("пройдёт симуляцию")
+        expect(lots).to_be_disabled()
+        expect(price).to_be_disabled()
         calls = page.evaluate("calls")
         assert [x["action"] for x in calls] == ["save", "save", "validate"]
         assert calls[0]["body"]["parameters"] == {"lots": 2}
         assert calls[1]["body"]["parameters"] == {"lots": 2, "limit_price": "307.15"}
-        click(page, "Проверить версию")
-        expect(page.locator("[data-act=start]")).to_have_count(0)
+        page.evaluate("showFailure()")
+        click(page, "Код")
+        expect(page.get_by_text("S2 · строка 19")).to_be_visible()
+        expect(page.get_by_text("Ошибка исполнения · on_timer, строка 19")).to_be_visible()
+        expect(page.get_by_text("TypeError · <b>ошибка</b>")).to_be_visible()
         assert all(x["action"] != "ask" for x in page.evaluate("calls"))
         browser.close()
 

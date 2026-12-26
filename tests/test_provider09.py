@@ -182,3 +182,94 @@ def test_stream_deadline_with_unlimited_task():
             active.reset(token)
 
     asyncio.run(check())
+
+
+def test_chat_read_only_turn(monkeypatch):
+    import time
+    from uuid import UUID, uuid4
+
+    from fastapi.testclient import TestClient
+
+    from apps.backend.main import create_app
+    from packages.domain.mandates import Status
+
+    monkeypatch.setenv("AGENT_API_TOKEN", "test-draft-key")
+    app = create_app()
+    fake = Fake()
+    app.state.agent.provider = platform(fake)
+    with TestClient(app, headers={"X-Agent-Session": "local"}) as c:
+        for _ in range(100):
+            if app.state.agent.provider.status == "READY":
+                break
+            time.sleep(0.02)
+        dialog = str(uuid4())
+
+        def ask(text, **extra):
+            body = dict(
+                text=text,
+                dialog_id=dialog,
+                request_id=str(uuid4()),
+                account_id="demo-account-01",
+                **extra,
+            )
+            r = c.post("/ask", json=body)
+            assert r.status_code == 202, r.text
+            for _ in range(100):
+                row = c.get("/agent/tasks/" + r.json()["task_id"]).json()
+                if row["stage"] != "RUNNING":
+                    break
+                time.sleep(0.02)
+            assert row["stage"] == "DONE", row
+            assert c.post("/ask", json=body).json() == row
+            return row["result"]
+
+        fake.answers = [call("create_mandate", title="Тест", ticker="DEMO"), response("Готово")]
+        obj = ask("Создай черновик")
+        assert len(fake.bodies[-1]["tools"]) == 9
+        assert "test-draft-key" not in json.dumps(fake.bodies)
+        mid = obj["object"]["mandate_id"]
+        m = app.state.engine._get(UUID(mid))
+        corrected = """class Draft(Mandate):
+    parameters={}
+    state={}
+    timers=[{"name":"send","once":True,"seconds":0}]
+    def on_timer(self,context,event):
+        context.sdk.place_order(side="BUY",lots=1,order_type="MARKET")
+        context.mandate.finish("done")
+"""
+        fake.answers = [
+            call(
+                "set_mandate_code",
+                mandate_id=mid,
+                code=corrected.replace("order_type", "price_type"),
+            ),
+            call("set_mandate_code", mandate_id=mid, code=corrected),
+            response("Код исправлен"),
+        ]
+        ask(
+            "Запиши код в черновик",
+            mandate_id=mid,
+            version_id=str(m.versions[0].id),
+            revision=m.revision,
+        )
+        before, after = [
+            json.loads(body["messages"][-1]["content"])["check"] for body in fake.bodies[-2:]
+        ]
+        assert any(issue["rule"] == "S2" for issue in before["items"])
+        assert after["ok"] and m.script == corrected
+        assert any(
+            "sdk_for_mandate" in str(msg["content"])
+            for msg in fake.bodies[-1]["messages"]
+            if msg["role"] == "system"
+        )
+        m.versions[0].status = Status.READY
+        fake.answers = [
+            call("update_mandate", mandate_id=mid, params={"lots": 4}),
+            response("Отказ"),
+        ]
+        ask("Измени объём", mandate_id=mid, version_id=str(m.versions[0].id), revision=m.revision)
+        assert not fake.answers
+        assert len(m.versions) == 1
+        fake.answers = [call("create_version", mandate_id=mid), response("Готово")]
+        ask("Создай новую версию")
+        assert len(m.versions) == 2 and not m.versions[-1].parameters

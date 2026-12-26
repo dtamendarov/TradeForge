@@ -53,6 +53,8 @@ def request(client, command):
     if action == "create":
         return client.post(BASE, json=body)
     card = f"{BASE}/{UUID(command['mid'])}"
+    if action == "history":
+        return client.get(card + "/history")
     if action == "edit":
         return client.patch(card, json=body)
     if action in ("copy", "versions"):

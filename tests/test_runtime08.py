@@ -112,7 +112,7 @@ def lab():
                         "--cpus",
                         "1",
                         "-i",
-                        "tf-worker-test:08",
+                        os.getenv("TF_WORKER_IMAGE", "tf-worker-test:08"),
                         "python",
                         "-I",
                         "-B",
@@ -293,7 +293,8 @@ def test_observer(lab):
     [
         "raise ValueError()",
         "c.state['count']='bad'",
-        "c.sdk.forbidden()",
+        # Indirect lookup exercises runtime denial independently of the direct-call check.
+        "(c.sdk,)[0].forbidden()",
         "while True: pass",
         "c.state['count']=len('x' * (300*1024*1024))",
     ],
@@ -462,8 +463,10 @@ def test_rt03_04_06_30(lab):
     vid = m.versions[-1].id
     m = rt.configure(m.id, vid, m.revision)
     old = m.find(vid).runtime_info["confirmation"]
-    updated = rt.configure(m.id, vid, m.revision, {})
-    assert updated.find(vid).status == Status.DRAFT
+    with pytest.raises(Problem, match="Конфигурация уже использована"):
+        rt.configure(m.id, vid, m.revision, {})
+    assert e.read(m.id) == m
+    e.new_version(m.id, vid, m.revision)
     with pytest.raises(Problem):
         rt.start(m.id, vid, m.revision, old)
 
@@ -651,7 +654,7 @@ def test_rt12_external_read_only(lab):
     state={{}}
     subscriptions=[{{"event":"PRICE_UPDATED","instrument":"{SECOND}"}}]
     def on_price(self,c,q):
-        c.sdk.place_order(instrument_id="{SECOND}",side="BUY",lots=1,limit_price="310")
+        (c.sdk,)[0].place_order(instrument_id="{SECOND}",side="BUY",lots=1,limit_price="310")
 ''',
     )
     assert SECOND in r.snapshot()
@@ -710,9 +713,9 @@ def test_rt04_edit_copy(lab):
     )
     vid = m.versions[0].id
     m = rt.configure(m.id, vid, m.revision)
-    m = rt.edit(m.id, m.revision, {"script": Path("examples/accumulate.py").read_text()})
-    assert m.find(vid).status == Status.DRAFT and not m.find(vid).runtime_info
-    m = rt.configure(m.id, vid, m.revision)
+    with pytest.raises(Problem, match="зафиксировано"):
+        rt.edit(m.id, m.revision, {"script": Path("examples/accumulate.py").read_text()})
+    assert rt.engine.read(m.id) == m
     r = rt.start(m.id, vid, m.revision, m.find(vid).runtime_info["confirmation"])
     copy = rt.create(r.definition(), r.find(vid).parameters, r.id)
     assert copy.id != r.id and not copy.locked_at and not copy.versions[0].state
@@ -1008,8 +1011,8 @@ def test_saved_draft_revalidation(lab):
         def update(**values):
             rev = client.get(url).json()["revision"]
             draft = client.patch(version, json={"revision": rev, "parameters": values}).json()
-            assert draft["versions"][0]["status"] == "DRAFT"
-            assert not draft["versions"][0]["runtime_info"]
+            assert draft["versions"][-1]["status"] == "DRAFT"
+            assert not draft["versions"][-1]["runtime_info"]
             return draft["revision"]
 
         for values in (
@@ -1024,6 +1027,12 @@ def test_saved_draft_revalidation(lab):
             assert not attempts
         old = None
         for lots, price in ((1, "310"), (2, "300.05")):
+            if old:
+                new = client.post(
+                    url + "/versions",
+                    json={"revision": card["revision"], "source_version_id": str(vid)},
+                ).json()
+                version = url + "/versions/" + new["versions"][-1]["id"]
             values = {"lots": lots, "limit_price": price}
             revision = update(**values)
             if old:
@@ -1036,7 +1045,7 @@ def test_saved_draft_revalidation(lab):
             result = client.post(version + "/validate", json={"revision": revision})
             assert result.status_code == 200, result.text
             card = result.json()
-            v = card["versions"][0]
+            v = card["versions"][-1]
             assert v["status"] == "READY" and attempts[-1] == values
             assert (
                 client.post(version + "/start", json={"revision": card["revision"]}).status_code
@@ -1046,3 +1055,86 @@ def test_saved_draft_revalidation(lab):
             old = v["runtime_info"]["confirmation"]
         assert len(attempts) == 2
         assert not app.state.engine.sdk._adapter._orders
+
+
+@pytest.mark.parametrize(
+    "index,params",
+    [(0, {}), (1, {}), (2, {"price": "250"}), (3, {"level": "310"}), (4, {"stop_price": "240"})],
+)
+def test_sdk_example(lab, index, params):
+    b, e, rt = lab
+    script = (
+        Path(
+            "docs/agent_kb/examples_stops.md" if index == 4 else "docs/agent_kb/examples_orders.md"
+        )
+        .read_text()
+        .split("```python")[1 if index == 4 else index + 1]
+        .split("```")[0]
+        .strip()
+    )
+    r = launch(rt, params=params, script=script)
+    if index == 3:
+        price(r, 309)
+    else:
+        r.tick()
+    if index in (0, 1, 3):
+        (order,) = e.sdk.objects(r.m.id)
+        assert order.lots == {0: 5, 1: 3, 3: 1}[index]
+        assert order.side == ("SELL" if index == 1 else "BUY")
+        b.fill(order.order_id, order.lots, 309)
+    for _ in range(10 if index == 2 else 1):
+        b.advance(b.now() + timedelta(seconds=60 if index == 2 else 1))
+        r.tick()
+    r.tick()
+    objects = e.sdk.objects(r.m.id)
+    print(index + 1, r.v.status, [(x.status, x.lots) for x in objects])
+    assert len(objects) == 1
+    assert objects[0].status == ["FILLED", "FILLED", "CANCELLED", "FILLED", "ACTIVE"][index]
+    assert r.v.status == (Status.RUNNING if index == 4 else Status.COMPLETED)
+
+
+def test_handler_details(lab):
+    from apps.backend.draft_api import view
+
+    _, e, rt = lab
+    script = """class Broken(Mandate):
+    parameters={}
+    state={}
+    timers=[{"name":"once","seconds":0,"once":True}]
+    def on_timer(self,context,event):
+        self.fail(context)
+    def fail(self,context):
+        raise ValueError("Bearer secret-test " + context.account["id"] + " problem" * 100)
+"""
+    r = launch(rt, script=script)
+    r.tick()
+    assert r.v.status == Status.FAILED
+    row = view(r.m, r.v)["last_run"]
+    assert row["error_type"] == "ValueError" and row["line"] == 8 and row["handler"] == "on_timer"
+    assert row["code_excerpt"] and "secret-test" not in str(row) and ACCOUNTS[0] not in str(row)
+    assert len(row["error_message"]) <= 500
+    assert e.db.events[-1].error_message == row["error_message"]
+
+
+def test_handler_rejected_sdk(lab):
+    from apps.backend.draft_api import dispatch
+
+    _, engine, rt = lab
+    script = """class Rejected(Mandate):
+    parameters={}
+    state={}
+    timers=[{"name":"send","seconds":0,"once":True}]
+    def on_timer(self,c,event):
+        reply=c.sdk.place_order(side="BUY",lots=0,order_type="MARKET")
+        if reply.get("error"):
+            raise ValueError(reply["error"])
+"""
+    run = launch(rt, script=script)
+    run.tick()
+    assert run.v.status == Status.FAILED
+    result = dispatch(engine, run.m.account_id, False, "get_mandate", {"mandate_id": run.m.id})
+    details = result["last_run"]
+    assert details["line"] == 8
+    assert details["sdk_response"]["status"] == "REJECTED"
+    assert details["sdk_response"]["error"] == details["error_message"]
+    assert not engine.sdk.objects(run.m.id)

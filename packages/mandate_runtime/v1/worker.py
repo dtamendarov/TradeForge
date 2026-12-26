@@ -135,6 +135,14 @@ class Proxy:
         return lambda **kwargs: freeze(self.rpc(name, kwargs))
 
 
+def source_line(frame):
+    while frame:
+        if frame.f_code.co_filename == "<mandate>":
+            return frame.f_lineno
+        frame = frame.f_back
+    return None
+
+
 def serve(reader, writer):
     isolate()
 
@@ -198,7 +206,7 @@ def serve(reader, writer):
         return
 
     def rpc(method, args):
-        send(method=method, args=args)
+        send(method=method, args=args, line=source_line(sys._getframe()))
         return read()["reply"]
 
     while True:
@@ -234,7 +242,13 @@ def serve(reader, writer):
                     fn(ctx, freeze(event))
             send(state=state)
         except Exception as exc:  # noqa: BLE001 - isolate handler failures
-            send(error=type(exc).__name__[:64])
+            trace = exc.__traceback__
+            line = None
+            while trace:
+                if trace.tb_frame.f_code.co_filename == "<mandate>":
+                    line = trace.tb_lineno
+                trace = trace.tb_next
+            send(error=type(exc).__name__[:64], message=str(exc)[:2048], line=line)
 
 
 def supervise():

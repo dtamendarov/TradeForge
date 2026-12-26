@@ -14,6 +14,7 @@ from .context import ROOT, Failure
 
 class Settings(BaseModel):
     enabled: bool = True
+    prompt: str = Field(default="system_v2", pattern=r"^system_v[0-9]+$")
     base_url: str = "http://77.50.203.6/v1"
     verified_http_url: str = ""
     model: str = ""

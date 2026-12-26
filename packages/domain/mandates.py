@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     StrictBool,
     StrictInt,
     StringConstraints,
@@ -110,8 +111,8 @@ class Definition(Model):
     template_id: Literal["limit_buy", "single_order"] | None = None
     side: Literal["BUY", "SELL"] = "BUY"
     order_type: Literal["LIMIT", "MARKET"] = "LIMIT"
-    name: Text
-    description: Text
+    name: str
+    description: str
     account_id: Text
     instrument_id: InstrumentId
     instruction: str = ""
@@ -151,7 +152,7 @@ class Definition(Model):
         if complete:
             missing = {
                 k: "Обязательное поле"
-                for k in ("instruction", "algorithm", "script")
+                for k in ("name", "description", "instruction", "algorithm", "script")
                 if not getattr(self, k).strip()
             }
             if missing:
@@ -207,7 +208,7 @@ class MandateVersion(MandateState):
     mandate_id: UUID
     version: int
     parent_version_id: UUID | None = None
-    parameters: Values
+    parameters: dict[str, JsonValue]
     status: Status = Status.DRAFT
     change_description: str = "Первоначальная конфигурация"
     created_at: datetime = Field(default_factory=now)
@@ -229,6 +230,16 @@ class Mandate(Definition):
     created_at: datetime = Field(default_factory=now)
     updated_at: datetime = Field(default_factory=now)
     locked_at: datetime | None = None
+    definition_fixed: bool = False
+
+    @property
+    def preparing(self):
+        return (
+            not self.definition_fixed
+            and not self.locked_at
+            and all(v.status == Status.DRAFT for v in self.versions)
+        )
+
     revision: int = 1
     versions: list[MandateVersion] = []
 
@@ -263,7 +274,7 @@ class Event(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     timestamp: datetime = Field(default_factory=now)
     operation: str
-    actor: Literal["user", "system"]
+    actor: Literal["user", "system", "agent"]
     mandate_id: UUID
     version_id: UUID
     before: Status | None
@@ -273,3 +284,9 @@ class Event(BaseModel):
     operation_id: UUID = Field(default_factory=uuid4)
     source_version_id: UUID | None = None
     candidate_version_id: UUID | None = None
+    error_type: str | None = None
+    error_message: str | None = None
+    handler: str | None = None
+    line: int | None = None
+    code_excerpt: str | None = None
+    sdk_response: dict | None = None

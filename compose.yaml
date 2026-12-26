@@ -26,6 +26,8 @@ services:
       - path: .secrets/debug.env
         required: false
     environment:
+      AGENT_API_TOKEN: "${AGENT_API_TOKEN-}"
+      AGENT_MAX_CODE_BYTES: "${AGENT_MAX_CODE_BYTES-102400}"
       AGENT_ENABLED: "${AGENT_ENABLED-true}"
       AGENT_BASE_URL: "${AGENT_BASE_URL-http://77.50.203.6/v1}"
       AGENT_TOKEN: "${AGENT_TOKEN-}"

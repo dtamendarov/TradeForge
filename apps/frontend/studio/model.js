@@ -47,14 +47,14 @@ const operations = {
   stop: "Остановка",
 };
 const groupNames = ["В работе", "Черновики", "Архив"];
-const editable = (v) => v && ["DRAFT", "READY"].includes(v.status);
+const editable = (v) => v?.status === "DRAFT";
 const version = (m, id) => m?.versions.find((v) => v.id === id);
 const active = (m) => version(m, m?.active_version_id);
 const preferred = (m) => active(m) || m.versions.find((v) => v.observing) || m.versions.at(-1);
 const group = (m) =>
   m.versions.some((v) => v.observing || ["RUNNING", "STARTING", "CANCELLING"].includes(v.status))
     ? 0
-    : m.versions.some(editable)
+    : m.versions.some((v) => editable(v) || v.status === "READY")
       ? 1
       : 2;
 const decimal = (p) => ["percent", "decimal"].includes(p.type);

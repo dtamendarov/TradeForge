@@ -3,12 +3,14 @@ from time import monotonic
 from uuid import uuid4
 
 from packages.domain.mandates import Problem, Status
+from packages.mandate_check import require_valid
 from packages.mandate_engine import Engine
 
-from .channel import Channel, connect
+from .channel import Channel, HandlerError, connect
 from .clock import Clocks
 from .contract import HANDLERS, definition, resolve
 from .execution import policy, preflight
+from .failure import diagnostic
 from .run import STOP, Run, pending
 
 
@@ -103,6 +105,7 @@ class Manager:
                     "Добавьте код Python-поручения через «Редактировать определение».",
                     {"script": "Добавьте класс Mandate"},
                 )
+            require_valid(m.script)
             definition(m.definition())
             values = m.checked(v.parameters, True)
             if inspect_source and "validation" in v.generation_info:
@@ -169,6 +172,7 @@ class Manager:
                 or v.runtime_info.get("confirmation") != confirmation
             ):
                 raise Problem("STALE_REVISION", "Повторите подтверждение запуска")
+            require_valid(m.script)
             if m.key in self.preparing:
                 raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
             src = e._source(m, expected)
@@ -283,6 +287,7 @@ class Manager:
                 m.active_version_id = v.id
                 v.started_at = at
                 v.state = state
+                v.runtime_info.pop("failure", None)
                 v.runtime_info.update(run=str(run.id), generation=run.generation, sequence=0)
                 v.runtime_info.pop("confirmation", None)
                 db.owners[m.key] = (mid, vid)
@@ -304,6 +309,10 @@ class Manager:
                     old.m = e._get(old.m.id)
                     old.v = old.m.find(old.v.id)
                 if v.status == Status.STARTING:
+                    if run and isinstance(exc, (HandlerError, TimeoutError)):
+                        failure = diagnostic(run, exc, getattr(run, "method", "prepare"))
+                        v.runtime_info["failure"] = failure
+                        links.update(failure)
                     e._record(m, v, "prepare", status=Status.READY, result="failed", **links)
                     e._touch(m)
                     db.commit()
@@ -322,7 +331,7 @@ class Manager:
             old.close()
         return e.read(mid)
 
-    def end(self, run, status, reason):
+    def end(self, run, status, reason, *, details=None):
         e = self.engine
         with e.db.lock:
             if self.runs.pop(run.v.id, None) is None:
@@ -331,7 +340,9 @@ class Manager:
             if status == Status.INTERRUPTED:
                 run.v.interrupted_at = e.sdk.clock()
                 run.v.interruption_reason = reason
-            e._finish(run.m, run.v, status, reason, e.sdk.clock())
+            if details:
+                run.v.runtime_info["failure"] = details
+            e._finish(run.m, run.v, status, reason, e.sdk.clock(), **(details or {}))
             if status == Status.INTERRUPTED:
                 run.v.message = "Данные недоступны. Во время разрыва локальный стоп не проверялся."
             e.db.commit()

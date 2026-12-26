@@ -418,3 +418,31 @@ def test_sdk_22_engine_switch_and_stop():
     for path, methods in api.get("/openapi.json").json()["paths"].items():
         if "order" in path:
             assert set(methods) == ({"post"} if path.endswith("/reconcile") else {"get"})
+
+
+def test_empty_python_draft(api):
+    from pathlib import Path
+
+    fields = {key: DATA[key] for key in ("account_id", "instrument_id", "name")}
+    fields["executor"] = "python"
+    response = api.post(BASE, json=fields)
+    assert response.status_code == 201, response.text
+    m = response.json()
+    assert m["description"] == m["name"] and m["script"] == ""
+    assert m["versions"][0]["status"] == "DRAFT"
+    error = command(api, m, "validate", expected=422)
+    assert error["code"] == "INVALID_DEFINITION" and "script" in error["details"]
+    command(api, m, "start", expected=409)
+    bad = api.patch(url(m), json={"revision": m["revision"], "script": "pass"})
+    assert bad.status_code == 422
+    assert api.get(url(m)).json()["script"] == ""
+    patch = {"revision": m["revision"], "script": Path("examples/accumulate.py").read_text()}
+    edited = api.patch(url(m), json=patch)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["parameter_schema"]
+
+
+def test_blank_python_source_drops_template_schemas(api):
+    m = create(api, executor="python", description="", script="  ", parameters={})
+    assert not m["parameter_schema"] and not m["state_schema"] and not m["subscription_schema"]
+    assert m["versions"][0]["parameters"] == {}

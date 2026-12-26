@@ -164,6 +164,9 @@ class Engine:
                 parameters=parent.parameters.copy(),
                 change_description=f"Копия v{parent.version}",
                 issues=parent.issues.copy(),
+                generation_info={"validation": parent.generation_info["validation"]}
+                if "validation" in parent.generation_info
+                else {},
             )
             m.versions.append(v)
             self._touch(m)

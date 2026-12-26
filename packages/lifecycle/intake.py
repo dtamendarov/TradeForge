@@ -70,8 +70,12 @@ def context(text, snap):
     }
 
 
-async def one(provider, version, text, snap, request_id=None, source="live"):
+async def one(provider, version, text, snap, request_id=None, source="live", *, fixture_kit=None):
     b = bundle(version)
+    if fixture_kit is not None:
+        check(source == "fixture", "offline only")
+        b.files.update(intake=fixture_kit["prompt"], system=fixture_kit["system"])
+        b.hashes["intake"] = digest(b.files["intake"])
     rid = str(request_id or uuid4())
     ctx = context(text, snap)
     trace = []
@@ -103,7 +107,17 @@ async def one(provider, version, text, snap, request_id=None, source="live"):
             name, {"error": "UNAVAILABLE"}
         )
 
-    deps = AgentDependencies("intake", b, budget, read, {}, rid, rid)
+    deps = AgentDependencies(
+        "intake",
+        b,
+        budget,
+        read,
+        {},
+        rid,
+        rid,
+        isolated_intake=True,
+        fixture_template=fixture_kit["template"] if fixture_kit else None,
+    )
     check(budget.cfg.mode == "agent_v3", "mode")
     start = monotonic()
     utc = now()

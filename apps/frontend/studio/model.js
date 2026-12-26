@@ -167,11 +167,16 @@ function conversations(s) {
     latest.set(key(chat.account, chat.mid), chat.id);
     return chat;
   }
-  function bind(chat, mid, vid) {
+  function bind(chat, mid, vid, background = false) {
+    if ((chat.active || chat.waiting) && (chat.mid !== (mid || null) || chat.vid !== (vid || null))) {
+      return create(mid || null, vid || null);
+    }
     const old = key(chat.account, chat.mid);
     if (latest.get(old) === chat.id) latest.delete(old);
+    chat.instrument = null;
     chat.mid = mid || null;
     chat.vid = vid || null;
+    if (background && current() !== chat) { latest.set(key(chat.account, mid), chat.id); return chat; }
     return select(chat);
   }
   function create(mid = null, vid = null) {

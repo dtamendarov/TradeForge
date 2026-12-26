@@ -2,10 +2,12 @@
 
 import ast
 import inspect
+import io
 import json
 import os
 import subprocess
 import tempfile
+import tokenize
 from pathlib import Path
 
 from packages.domain.mandates import Problem
@@ -14,6 +16,7 @@ from packages.mandate_runtime.v1.run import READ, WRITE
 from packages.trading_sdk import Session
 
 from .context import ROOT, Failure
+from .diagnostics import location, symbols
 
 
 def signatures():
@@ -38,29 +41,79 @@ def signatures():
     return "\n".join(rows)
 
 
-def static_check(source):
-    parse(source)
+def schema_stub(name, fields):
+    types = {
+        "integer": "int",
+        "decimal": "Decimal",
+        "percent": "Decimal",
+        "boolean": "bool",
+        "string": "str",
+        "enum": "str",
+        "interval": "str",
+        "datetime": "datetime",
+    }
+    items = []
+    for key, field in fields.items():
+        if not isinstance(field, dict) or not isinstance(field.get("type"), str):
+            raise Problem("INVALID_DEFINITION", "Укажите тип поля схемы.", {"field": key})
+        kind = types.get(field["type"], "Any")
+        if field.get("nullable"):
+            kind += " | None"
+        items.append(f"{key!r}: {kind}")
+    return f"{name} = TypedDict({name!r}, {{" + ", ".join(items) + "})\n"
+
+
+def static_check(source, *, single=False, caps=None, reads=None):
+    spec = parse(source)
     tree = ast.parse(source)
-    compile(tree, "candidate.py", "exec")
+    try:
+        compile(tree, "candidate.py", "exec")
+    except SyntaxError as exc:
+        raise Problem(
+            "INVALID_DEFINITION",
+            "Исправьте синтаксис",
+            {"stage": "compile", "line": exc.lineno, "column": exc.offset},
+        ) from exc
+    symbols(source, tree, spec, single=single, caps=caps, reads=reads)
+    lines = source.splitlines(keepends=True)
+    # Directives in submitted comments cannot suppress type errors.
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            row, col = token.start
+            lines[row - 1] = lines[row - 1][:col] + "\n"
+    offsets = {}
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.FunctionDef)
-            and node.name in WORK | LIFE
             and len(node.args.args) >= 2
+            and (node.name in WORK | LIFE or node.args.args[1].arg in ("c", "context", "ctx"))
         ):
-            node.args.args[1].annotation = ast.Name(id="TFContext", ctx=ast.Load())
+            arg = node.args.args[1]
+            if arg.annotation:
+                raise Problem(
+                    "INVALID_DEFINITION", "Уберите явную аннотацию контекста", location(source, arg)
+                )
+            index = arg.lineno - 1
+            start = location(source, arg)["column"] - 1 + len(arg.arg)
+            annotation = ": TFContext"
+            offsets[index] = (start, len(annotation))
+            lines[index] = lines[index][:start] + annotation + lines[index][start:]
     stub = (
-        """from typing import Any
+        """from typing import Any, TypedDict
+from datetime import datetime
 from decimal import Decimal
 class Mandate: ...
 class SDK:
 """
         + signatures()
+        + "\n"
+        + schema_stub("Parameters", spec["parameters"])
+        + schema_stub("State", spec["state"])
         + """
 class Context:
     sdk: SDK
-    state: dict[str, Any]
-    parameters: dict[str, Any]
+    state: State
+    parameters: Parameters
     account: Any
     clock: Any
     instrument: Any
@@ -103,9 +156,18 @@ class Context:
                 ]
             )
             if issues:
-                raise Problem("UNDEFINED_NAME", issues[0]["message"], issues[0]["location"])
+                raise Problem(
+                    "UNDEFINED_NAME",
+                    issues[0]["message"],
+                    {
+                        "stage": "ruff",
+                        "line": issues[0]["location"]["row"],
+                        "column": issues[0]["location"]["column"],
+                        "rule": issues[0]["code"],
+                    },
+                )
             (root / "tradeforge.pyi").write_text(stub)
-            file.write_text("from tradeforge import Context as TFContext\n" + ast.unparse(tree))
+            file.write_text("from tradeforge import Context as TFContext\n" + "".join(lines))
             (root / "pyrightconfig.json").write_text(
                 json.dumps(
                     {
@@ -125,7 +187,21 @@ class Context:
             )
             for issue in result["generalDiagnostics"]:
                 if issue["severity"] == "error":
-                    raise Problem("TYPE_ERROR", issue["message"][:400], {"rule": issue.get("rule")})
+                    pos = issue["range"]["start"]
+                    index = pos["line"] - 1
+                    details = {"stage": "pyright", "rule": issue.get("rule")}
+                    if 0 <= index < len(lines):
+                        column = len(
+                            lines[index]
+                            .encode("utf-16-le")[: 2 * pos["character"]]
+                            .decode("utf-16-le", "ignore")
+                        )
+                        start, size = offsets.get(index, (0, 0))
+                        if column <= start or column >= start + size:
+                            details.update(
+                                line=index + 1, column=column + 1 - (size if column > start else 0)
+                            )
+                    raise Problem("TYPE_ERROR", issue["message"][:400], details)
             return result["version"]
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise Failure("ANALYSIS_UNAVAILABLE") from exc

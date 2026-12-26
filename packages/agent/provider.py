@@ -100,6 +100,35 @@ class Budget:
 active = ContextVar("agent_budget", default=None)
 
 
+class TimedStream(httpx.AsyncByteStream):
+    """Include the SSE body in the request deadline, even with regular heartbeats."""
+
+    def __init__(self, stream, budget, deadline):
+        self.stream = stream
+        self.budget = budget
+        self.deadline = deadline
+
+    async def __aiter__(self):
+        chunks = aiter(self.stream)
+        while True:
+            try:
+                remaining = self.deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                async with asyncio.timeout(remaining):
+                    chunk = await anext(chunks)
+            except StopAsyncIteration:
+                return
+            except (TimeoutError, httpx.ReadTimeout) as exc:
+                self.budget.error = "MODEL_TIMEOUT"
+                await self.aclose()
+                raise Failure(self.budget.error) from exc
+            yield chunk
+
+    async def aclose(self):
+        await self.stream.aclose()
+
+
 class Client(httpx.AsyncClient):
     async def send(self, request, **kwargs):
         b = active.get()
@@ -158,6 +187,10 @@ class Client(httpx.AsyncClient):
                                             "attempt": b.requests,
                                         }
                                     )
+                    elif code == 200 and not response.is_stream_consumed:
+                        response.stream = TimedStream(
+                            response.stream, b, start + cfg.timeout_seconds
+                        )
                     b.emit("http", attempt=b.requests, status=code, duration=monotonic() - start)
                     if code in (400, 422):
                         b.error = "MODEL_REQUEST_REJECTED"

@@ -74,6 +74,22 @@ class Candidate(Result):
     parameters: dict[str, JsonValue]
 
 
+class Order(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    side: Literal["BUY", "SELL"]
+    lots: PositiveInt | None = None
+    order_type: Literal["MARKET", "LIMIT"]
+    limit_price: str | None = None
+
+
+class Generated(Candidate):
+    facts: list[Text] = Field(default_factory=list)
+    instrument_id: Text | None = None
+    lot_size: PositiveInt | None = Field(default=None, strict=True)
+    order: Order | None = None
+    shares: PositiveInt | None = Field(default=None, strict=True)
+
+
 class Change(Result):
     kind: Literal["PARAMETER_CHANGE"]
     version_id: UUID
@@ -117,9 +133,9 @@ ROUTES = {
     "baseline": Candidate | Clarify,
     "intake": Route | Clarify,
     "plan": Plan | Clarify,
-    "generate": Candidate | Clarify,
+    "generate": Generated | Clarify,
     "modify": Change | Clarify,
-    "fix": Candidate | Clarify,
+    "fix": Generated | Clarify,
     "action": Action | Clarify,
     "explain": Answer | Clarify,
 }

@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import Field, PositiveInt, ValidationError, create_model
+from pydantic import Field, PositiveInt, ValidationError, create_model, model_validator
 
 from apps.backend.broker import Broker, session_header, session_id
+from apps.backend.lab import inspect_draft, validate_draft
 from packages.domain.mandates import (
     Definition,
     Event,
@@ -22,6 +23,18 @@ from packages.domain.mandates import (
 
 class Create(Definition):
     parameters: Values = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def draft_description(cls, data):
+        if (
+            isinstance(data, dict)
+            and data.get("executor") == "python"
+            and not str(data.get("script", "")).strip()
+            and not str(data.get("description", "")).strip()
+        ):
+            return {**data, "description": data.get("name")}
+        return data
 
 
 class Command(Model):
@@ -73,7 +86,7 @@ CODES = {
     401: "STALE_SESSION",
     404: "MANDATE_NOT_FOUND VERSION_NOT_FOUND INSTRUMENT_NOT_FOUND",
     409: "MANDATE_LOCKED VERSION_IMMUTABLE INVALID_TRANSITION ACTIVE_MANDATE_CONFLICT STALE_REVISION SWITCH_IN_PROGRESS",
-    422: "INVALID_PARAMETERS INVALID_DEFINITION",
+    422: "INVALID_PARAMETERS INVALID_DEFINITION CODE_DEFECT",
     503: "ADAPTER_UNAVAILABLE RUNTIME_UNAVAILABLE STORAGE_UNAVAILABLE",
 }
 
@@ -159,13 +172,18 @@ def register_mandates(app: FastAPI, broker: Broker):
             m = engine._get(mid)
             if m.executor == "python":
                 engine._guard(m, body.revision)
-                return engine.python.create(
+                copied = engine.python.create(
                     m.definition().model_copy(
                         update={"account_id": body.account_id, "instrument_id": body.instrument_id}
                     ),
                     m.find(body.source_version_id).parameters,
                     mid,
                 )
+                if validation := m.find(body.source_version_id).generation_info.get("validation"):
+                    engine._get(copied.id).versions[0].generation_info = {
+                        "validation": validation.copy()
+                    }
+                return engine.read(copied.id)
             return engine.copy(
                 mid, body.source_version_id, body.revision, body.account_id, body.instrument_id
             )
@@ -202,9 +220,32 @@ def register_mandates(app: FastAPI, broker: Broker):
     @router.post(path + "/validate")
     def validate(request: Request, mid: UUID, vid: UUID, body: Command) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
-            return (engine.python if engine._get(mid).executor == "python" else engine).configure(
-                mid, vid, body.revision
-            )
+            if engine._get(mid).executor == "python":
+                svc = app.state.agent
+                owner = (session_id(request), request.headers.get("X-Agent-Session"))
+                key = (owner, mid, vid, body.revision)
+                svc.defects.pop(key, None)
+                try:
+                    return engine.python.configure(
+                        mid,
+                        vid,
+                        body.revision,
+                        inspect_source=inspect_draft,
+                        simulate=lambda m, v, values: validate_draft(svc.lab, m, v, values),
+                    )
+                except Problem as exc:
+                    if (
+                        exc.code == "CODE_DEFECT"
+                        and owner[1]
+                        and svc.provider.cfg.mode == "agent_v3"
+                        and svc.provider.cfg.max_fixes
+                    ):
+                        if len(svc.defects) >= 128:
+                            svc.defects.pop(next(iter(svc.defects)))
+                        svc.defects[key] = exc.details
+                        exc.details = exc.details | {"repairable": True}
+                    raise
+            return engine.configure(mid, vid, body.revision)
 
     @router.post(path + "/start")
     def start(request: Request, mid: UUID, vid: UUID, body: Start) -> Mandate:

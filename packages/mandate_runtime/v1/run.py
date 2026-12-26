@@ -470,6 +470,9 @@ class Run:
                     return
         except Exception as exc:  # noqa: BLE001 - isolate handler failures
             if self.alive():
+                self.worker_lost = (
+                    isinstance(exc, OSError) and not isinstance(exc, TimeoutError)
+                ) or (isinstance(exc, ValueError) and str(exc) in {"WORKER_LOST", "INVALID_FRAME"})
                 code = "HANDLER_TIMEOUT" if isinstance(exc, TimeoutError) else "HANDLER_FAILED"
                 failed = getattr(self, "method", "prepare")
                 self.blocked = code

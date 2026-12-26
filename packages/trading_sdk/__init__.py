@@ -83,6 +83,8 @@ class TradingSDK:
     def catalog(self, account, stage):
         if not hasattr(self._adapter, "passport") or stage not in (
             "plan",
+            "generate",
+            "fix",
             "explain",
             "intake",
             "modify",

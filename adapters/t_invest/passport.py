@@ -98,6 +98,7 @@ for name, (handler, args, result, purpose) in CATALOG.items():
         "stages": ["engine"]
         if mode == "EXECUTE"
         else ["plan", "explain", "engine"]
+        + (["generate", "fix"] if mode == "READ" else [])
         + (
             ["intake", "modify"]
             if name in {"get_instrument", "get_last_price", "get_candles", "search_instruments"}

@@ -4,7 +4,7 @@ import argparse
 import re
 import subprocess
 
-from .gate import admission, evaluate, evaluator, identity, read, save, verify
+from .gate import PROJECTIONS, admission, evaluate, evaluator, identity, read, save, verify
 from .intake import check, kit
 from .jobs import job_key
 from .measure import BASE
@@ -69,6 +69,7 @@ def step(action, batch, job, choose="auto"):
         check(ok, "quality gate blocked")
         return
     check(action == "publish" and ok and read(out / "decision.json") == decision, "no approval")
+    check(batch not in PROJECTIONS, "historical replay cannot publish a current release")
     scope = BASE / "registry"
     if dataset == "v2":
         scope = scope / "v2"

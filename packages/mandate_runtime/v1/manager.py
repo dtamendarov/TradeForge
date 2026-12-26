@@ -8,8 +8,37 @@ from packages.mandate_engine import Engine
 from .channel import Channel, connect
 from .clock import Clocks
 from .contract import HANDLERS, definition, resolve
-from .execution import preflight
+from .execution import policy, preflight
 from .run import STOP, Run, pending
+
+
+def draft_definition(body):
+    if body.script.strip() or body.template_id is not None:
+        return definition(body)
+    # No source means no executable schema, including any inherited template fields.
+    return body.model_copy(
+        update={"script": "", "parameter_schema": [], "state_schema": {}, "subscription_schema": []}
+    )
+
+
+def risk_spec(sdk, m, version, spec):
+    validation = version.generation_info.get("validation", {})
+    if not validation:
+        return spec
+    instrument = sdk.get_instrument(m.instrument_id)
+    if instrument.lot_size != validation["lot_size"]:
+        raise Problem("INVALID_PARAMETERS", "Размер лота изменился. Проверьте объём.")
+    order = validation.get("order")
+    if not order:
+        return spec
+    if spec.get("execution") or not getattr(
+        instrument, order["order_type"].lower() + "_available", False
+    ):
+        raise Problem("INVALID_PARAMETERS", "Тип заявки недоступен или изменился режим исполнения.")
+    fields = {"lots": version.parameters.get("lots")}
+    if order["order_type"] == "LIMIT":
+        fields["limit_price"] = version.parameters.get("limit_price")
+    return {**spec, "execution": policy({**order, **fields, "repeats": 1})}
 
 
 class Manager:
@@ -26,14 +55,14 @@ class Manager:
         e = self.engine
         if hasattr(e, "adapter") and body.account_id != e.db.account:
             raise Problem("INVALID_DEFINITION", "Выберите текущий счёт")
-        return Engine.create(e, definition(body), params, source)
+        return Engine.create(e, draft_definition(body), params, source)
 
     def edit(self, mid, revision, patch):
         e = self.engine
         m = e._get(mid)
         if m.key in self.preparing:
             raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
-        body = definition(m.definition().model_copy(update=patch))
+        body = draft_definition(m.definition().model_copy(update=patch))
         if body.executor != "python" or body.account_id != m.account_id and hasattr(e, "adapter"):
             raise Problem("INVALID_DEFINITION", "Создайте копию")
         Engine.edit(e, mid, revision, body.model_dump())
@@ -47,14 +76,22 @@ class Manager:
             }
         return e.read(mid)
 
-    def configure(self, mid, vid, rev, params=None):
+    def configure(self, mid, vid, rev, params=None, *, inspect_source=None, simulate=None):
         e = self.engine
         m = e._get(mid)
         e._guard(m, rev)
         v = m.find(vid)
         info = {}
         if params is None:
+            if not m.script.strip():
+                raise Problem(
+                    "INVALID_DEFINITION",
+                    "Добавьте код Python-поручения через «Редактировать определение».",
+                    {"script": "Добавьте класс Mandate"},
+                )
             values = m.checked(v.parameters, True)
+            if inspect_source and "validation" in v.generation_info:
+                inspect_source(m, v, e.sdk.get_capabilities())
             try:
                 spec = resolve(m, values, e.sdk.get_capabilities())
             except Problem:
@@ -66,11 +103,36 @@ class Manager:
             try:
                 Channel(m.script, spec["name"], uuid4(), 0, self.connect).close()
             except Exception as exc:
+                if (
+                    inspect_source
+                    and "validation" in v.generation_info
+                    and isinstance(exc, ValueError)
+                    and str(exc) == "HANDLER_ERROR"
+                ):
+                    hint = "Worker отклонил загрузку класса. Проверьте импорты и объявления."
+                    raise Problem(
+                        "CODE_DEFECT",
+                        hint,
+                        {
+                            "stage": "load",
+                            "code": "LOAD_FAILED",
+                            "handler": None,
+                            "line": None,
+                            "column": None,
+                            "field": "script",
+                            "expected": "ready",
+                            "actual": "rejected",
+                            "hint": hint,
+                        },
+                    ) from exc
                 raise Problem(
                     "RUNTIME_UNAVAILABLE", "Изоляция недоступна или загрузка класса отклонена"
                 ) from exc
+            risk = preflight(e.sdk, m, risk_spec(e.sdk, m, v, spec))
+            if simulate and "validation" in v.generation_info:
+                simulate(m, v, values)
             info = {
-                "risk": preflight(e.sdk, m, spec),
+                "risk": risk,
                 "spec": spec,
                 "confirmation": str(uuid4()),
                 "revision": rev + 1,
@@ -103,7 +165,8 @@ class Manager:
             spec = resolve(m, v.parameters, e.sdk.get_capabilities())
             if spec != v.runtime_info["spec"]:
                 raise Problem("STALE_REVISION", "Повторите проверку")
-            current = preflight(e.sdk, m, spec)
+            execution_spec = risk_spec(e.sdk, m, v, spec)
+            current = preflight(e.sdk, m, execution_spec)
             if (
                 current
                 and current["margin_enabled"]
@@ -129,7 +192,7 @@ class Manager:
         run = None
         locked = False
         try:
-            run = Run(self, m, v, spec)
+            run = Run(self, m, v, execution_spec)
             run.prepare()
             same = old and old.m.id == mid
             if old:

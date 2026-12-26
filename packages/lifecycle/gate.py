@@ -41,6 +41,19 @@ ORIGINAL_INTAKE = "5fd48dc3dc4200cd03998494471261dd78c527f352b1b1aa98d7307bed160
 ORIGINAL_INPUT = "794e686ab47d4bb8e284fcd32ae35651e6e2d49eb044a0c1a582bf969afb6fbf"
 
 
+# Only the two SHA-pinned projections above use these original producer identities.
+# They are replay data, never authority to run or publish today's agent.
+FROZEN_PRODUCER = {
+    "A": "26027c316720262e9c09ef5d6255093ba42f60ffd1a0f638e9033c3c1ccbb934",
+    "B": "37016144b35c6fb36bed091c1583d7e9ee6afc7ff6447cd882d92564f60fd708",
+    "packages/agent/context.py": "497801fd3ab13dc0cb1eb2cef68b6eaeba142893dbfbb05c107114bb0d6d82d0",
+    "packages/agent/contracts.py": "d0b694912cd9a00c172398c308e89e20a7401d0e474f4354adf3866386193424",
+    "packages/agent/model.py": "3ecfa01b2a7c74fc786d910d587305c54ed3ea0c2b6047be7b40909a967cf28c",
+    "packages/agent/provider.py": "36a27791b78ae0328f42845aa68f54adb8f3c15ea642443b9d50e244ab978c0e",
+    "packages/lifecycle/intake.py": "c1514d8b9a87f09db168f7725d3c7c860c875b5e207afd1c67ad5e016af3319c",
+}
+
+
 def provenance(folder):
     raw = (folder / "manifest.json").read_bytes()
     manifest = json.loads(raw)
@@ -53,7 +66,11 @@ def provenance(folder):
         recorded.update(replay["inputs"])
     dataset = manifest.get("dataset", "v1")
     check(dataset in ("v1", "v2"), "unknown dataset")
-    check(recorded == (measure_v2.inputs() if dataset == "v2" else inputs()), "input drift")
+    expected = measure_v2.inputs() if dataset == "v2" else inputs()
+    if manifest["batch_id"] in PROJECTIONS:
+        expected = expected | FROZEN_PRODUCER
+
+    check(recorded == expected, "input drift")
     return manifest, fingerprint
 
 
@@ -93,8 +110,18 @@ def verify(folder):
     )
     check(m["source"] in ("live", "fixture") and m["settings"]["mode"] == "agent_v3", "source/mode")
     check((m["source"] == "fixture") == (m["model"] == "qwen3.6-fixture"), "source mismatch")
-    for v in "AB":
-        check(read(folder / f"{v}.json") == kit(v), "kit drift")
+    kits = {v: read(folder / f"{v}.json") for v in "AB"}
+    if m["batch_id"] not in PROJECTIONS:
+        for v in "AB":
+            check(kits[v] == kit(v), "kit drift")
+    else:
+        for variant in "AB":
+            check(
+                sha256((folder / f"{variant}.json").read_bytes()).hexdigest()
+                == FROZEN_PRODUCER[variant],
+                "kit drift",
+            )
+        identity(folder)
     rows = records(folder / "results.jsonl")
     v2 = m.get("dataset") == "v2"
     cases = {c["id"]: c for c in (measure_v2.cases() if v2 else CASES)}
@@ -119,7 +146,7 @@ def verify(folder):
         check(
             r["input_hash"] == digest(cases[r["case_id"]]["input"])
             and r["snapshot_hash"] == digest(encode(snapshot))
-            and r["prompt_hash"] == digest(kit(v)["prompt"]),
+            and r["prompt_hash"] == digest(kits[v]["prompt"]),
             "hash mismatch",
         )
         sent = [x for x in r["trace"] if x["event"] == "send"]

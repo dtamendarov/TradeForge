@@ -14,7 +14,7 @@ from packages.agent.context import digest
 from packages.agent.contracts import Text
 from packages.agent.provider import Provider
 from packages.lifecycle.fixture import offline
-from packages.lifecycle.gate import read
+from packages.lifecycle.gate import FROZEN_PRODUCER, read
 from packages.lifecycle.intake import DOC, check, encode, kit, now, one
 from packages.lifecycle.release import snapshot_for
 from packages.lifecycle.transport import Attempt, IntakeTransport, last_attempt
@@ -41,10 +41,13 @@ def create_lab(mode):
     check(path.is_file(), "TF_INTAKE_RELEASE required")
     release = read(path)
     v = release["kit"]["version"]
+    # Historical fixtures can only drive MockTransport. Live requires current kit identity.
+    frozen = mode == "fixture" and v in ("A", "B") and release["hash"] == FROZEN_PRODUCER[v]
+    selected = release["kit"] if frozen else kit(v)
     check(
         release["source"] == mode
-        and kit(v) == release["kit"]
-        and digest(encode(kit(v))) == release["hash"],
+        and selected == release["kit"]
+        and digest(encode(selected)) == release["hash"],
         "registry mismatch",
     )
     check(
@@ -62,6 +65,7 @@ def create_lab(mode):
         )
     provider.transport = IntakeTransport(provider.transport)
     meta = {
+        "fixture_compatibility": frozen,
         "snapshot_hash": release["snapshot_hash"],
         "snapshot_sha256": release["snapshot_sha256"],
         "evaluator": release["evaluator"],
@@ -110,7 +114,15 @@ def create_lab(mode):
             attempt = Attempt()
             token = last_attempt.set(attempt)
             try:
-                row = await one(provider, v, body.text, snapshot, rid, mode)
+                row = await one(
+                    provider,
+                    v,
+                    body.text,
+                    snapshot,
+                    rid,
+                    mode,
+                    **({"fixture_kit": selected} if frozen else {}),
+                )
             finally:
                 last_attempt.reset(token)
             if attempt.timed_out and row["error"] in (

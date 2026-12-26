@@ -40,13 +40,61 @@ STATE = int(os.getenv("TF_STATE_BYTES", "262144"))
 
 def require(ok, msg, field="script", node=None):
     if not ok:
-        line = getattr(node, "lineno", 1)
+        if node is None:
+            raise Problem("INVALID_DEFINITION", msg, {field: msg})
+        line = node.lineno
         col = getattr(node, "col_offset", 0) + 1
         raise Problem(
             "INVALID_DEFINITION",
             f"{field} · {line}:{col} · {msg}",
             {field: msg, "line": line, "column": col},
         )
+
+
+def declaration_name(node, fields, source):
+    def reject(at, actual, reason, field="script"):
+        line = at.lineno
+        prefix = source.splitlines()[line - 1].encode()[: at.col_offset]
+        column = len(prefix.decode()) + 1
+        expected = sorted(FIELDS)
+        hint = f"{reason} Допустимые поля класса v1: {', '.join(expected)}."
+        raise Problem(
+            "INVALID_DEFINITION",
+            f"{field} · {line}:{column} · {hint}",
+            {
+                "stage": "contract",
+                "line": line,
+                "column": column,
+                "field": field,
+                "expected": expected,
+                "actual": actual,
+                "hint": hint,
+            },
+        )
+
+    if not isinstance(node, ast.Assign):
+        kind = type(node).__name__
+        reject(
+            node,
+            kind,
+            f"Узел {kind} недопустим в теле класса. Для поля требуется обычное присваивание без аннотации.",
+        )
+    if len(node.targets) != 1:
+        reject(
+            node.targets[1],
+            len(node.targets),
+            f"У присваивания {len(node.targets)} целей. Требуется одна.",
+        )
+    target = node.targets[0]
+    if not isinstance(target, ast.Name):
+        kind = type(target).__name__
+        reject(target, kind, f"Цель присваивания имеет тип {kind}. Требуется одно имя поля.")
+    name = target.id
+    if name not in FIELDS:
+        reject(target, name, f"Неизвестное поле класса «{name}».", name)
+    if name in fields:
+        reject(target, name, f"Поле «{name}» объявлено повторно. Оставьте одну декларацию.", name)
+    return name
 
 
 def parse(source):
@@ -133,14 +181,7 @@ def parse(source):
                 )
             methods.add(n.name)
         else:
-            require(
-                isinstance(n, ast.Assign)
-                and len(n.targets) == 1
-                and isinstance(n.targets[0], ast.Name)
-                and (name := n.targets[0].id) in FIELDS - fields.keys(),
-                "Укажите уникальную декларацию v1",
-                node=n,
-            )
+            name = declaration_name(n, fields, source)
             try:
                 fields[name] = ast.literal_eval(n.value)
             except (TypeError, ValueError, RecursionError) as exc:

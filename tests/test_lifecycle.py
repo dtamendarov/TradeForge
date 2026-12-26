@@ -298,3 +298,22 @@ def test_replay_provenance(tmp_path, monkeypatch):
     save(path, manifest)
     with pytest.raises(ValueError, match="unknown projection"):
         verify(folder)
+
+
+def test_replay_does_not_authorize_current_agent(tmp_path, monkeypatch):
+    import shutil
+
+    from apps.backend.intake_lab import create_lab
+    from packages.lifecycle.gate import read, save, verify
+    from packages.lifecycle.intake import DOC, kit
+
+    folder = tmp_path / "archive"
+    shutil.copytree(DOC / "evidence/intake01", folder)
+    save(folder / "A.json", kit("A"))
+    with pytest.raises(ValueError, match="kit drift"):
+        verify(folder)
+    path = DOC / "evidence/releases/live01A.json"
+    assert read(path)["kit"] != kit("A")
+    monkeypatch.setenv("TF_INTAKE_RELEASE", str(path))
+    with pytest.raises(ValueError, match="registry mismatch"):
+        create_lab("live")

@@ -240,7 +240,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   function request(action = "refresh", body = {}, m = context(s).m, v = context(s).v) {
     if (pending) {
       if (action === "refresh") return Promise.resolve();
-      if (pending.writing) return Promise.resolve();
+      if (pending.writing && action !== "ask" && !action.startsWith("agent-")) return Promise.resolve();
       const sid = s.broker?.session_id,
         account = s.account;
       return pending.done.then(() =>
@@ -425,8 +425,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
      market
        ? marketPanel()
        : m
-         ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
-   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
+         ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span>${m.executor === "python" && !m.script ? `<small style="overflow-wrap:anywhere">ID ${esc(m.id)}</small>` : ""}</div><i></i>
+   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${ib("mandate-chat", "chat", "Написать агенту по поручению", "box")}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
    ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason] || v.finish_reason)}</small>` : ""}
    <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
    ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
@@ -472,7 +472,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const err = r.data;
     if (c?.b && r.status === 422) c.b.errors = err.details || {};
     if (modal.open)
-      ask(".error").textContent = err.message + " " + Object.values(err.details || {}).join(" ");
+      ask(".error").textContent = err.details?.line && err.details?.column
+        ? err.message
+        : [err.message, ...Object.values(err.details || {})].join(" ");
     else notice(err.message, true);
     if (err.code === "STALE_REVISION" && c?.b.dirty) stale(c);
     render();
@@ -644,7 +646,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           )
           .join("")
   }
-  ${!copy ? `<label id="fileBlock" hidden>Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
+  ${!copy ? `<label id="fileBlock" hidden>Код можно добавить позже. Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
   <div class="row">${btn("dismiss", "Отмена", "box")}<i></i><button class="primary write">${label}</button></div></form>`,
     );
     if (!copy) {
@@ -679,6 +681,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const body = Object.fromEntries(new FormData(e.target));
       if (body.executor === "python") {
         body.parameters = {};
+        if (!body.description.trim()) body.description = body.name;
         body.algorithm = body.algorithm || body.description;
         body.instruction = body.instruction || body.description;
       }
@@ -738,13 +741,68 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       chat.scroll = feed.scrollTop;
     }
   }
+  async function chooseInstrument(chat) {
+    const live = s.broker?.connected;
+    let rows = [];
+    dialog(
+      "Выбрать бумагу",
+      `<input name="ticker" aria-label="Поиск бумаги" placeholder="Тикер или название">
+       ${live ? btn("find", "Найти", "primary write") : ""}<section>Загрузка…</section>`,
+      async (id, el) => {
+        if (id === "find") {
+          const query = input.value.trim();
+          if (!query) return input.focus();
+          const response = await brokerCall("search", { query });
+          if (!active() || fail(response)) return;
+          rows = response.data;
+          show();
+          return;
+        }
+        const share = rows[el.dataset.index];
+        if (!active() || !share) return;
+        const next = s.dialogs.create();
+        next.instrument = { id: share.instrument_id, label: describe(share) };
+        next.input = chat.input;
+        chat.input = "";
+        modal.close();
+        render();
+        $("[name=message]")?.focus();
+      },
+    );
+    const input = ask("[name=ticker]");
+    const active = () => modal.open && input.isConnected && s.dialogs.current() === chat;
+    const describe = (item) => [item.ticker, item.name, item.venue].filter(Boolean).join(" · ");
+    const show = () => {
+      ask("section").innerHTML = rows.map((row, i) =>
+        live || describe(row).toLowerCase().includes(input.value.trim().toLowerCase())
+          ? btn("select-paper", esc(describe(row)), "box", `data-index="${i}"`) : ""
+      ).join("") || "Бумаги не найдены";
+    };
+    input.focus();
+    if (live) {
+      ask("section").textContent = "";
+      input.onkeydown = (event) => {
+        if (event.key === "Enter") ask("[data-act=find]").click();
+      };
+      return;
+    }
+    input.oninput = show;
+    for (const instrument_id of s.settings.instruments) {
+      const response = await request("instrument", { instrument_id });
+      if (!active()) return;
+      if (response?.ok) rows.push(response.data);
+    }
+    show();
+  }
   function chooseContext() {
     const chat = s.dialogs.current();
     dialog(
       "Контекст диалога",
-      `<input name="lookup" aria-label="Поиск по названию" placeholder="Название или тикер"><section></section>${chat.mid ? btn("unbind", "Убрать из контекста", "box") : ""}`,
+      `${s.remote ? btn("instrument-context", "Выбрать бумагу", "box") : ""}<input name="lookup" aria-label="Поиск по названию" placeholder="Название или тикер"><section></section>${chat.mid || chat.instrument ? btn("unbind", "Убрать из контекста", "box") : ""}`,
       (id, el) => {
-        if (id === "unbind") s.dialogs.bind(chat, null, null);
+        if (id === "instrument-context") return chooseInstrument(chat);
+        if (id === "unbind" && chat.instrument) s.dialogs.create();
+        else if (id === "unbind") s.dialogs.bind(chat, null, null);
         else s.dialogs.bind(chat, el.dataset.mid, id);
         modal.close();
         render();
@@ -808,12 +866,16 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     }
     chat.active = done ? null : task.task_id;
     chat.waiting = polling || task.stage === "WAITING_CONFIRMATION";
+    if (done && r.object?.empty) {
+      const { m, v } = linked(s, { account: chat.account, mid: r.object.mandate_id, vid: r.object.version_id });
+      if (m && v) s.dialogs.bind(chat, m.id, v.id, true);
+    }
     item.task = task;
     item.label =
       "TradeForge Agent · " + (taskStages[task.stage] || task.stage) + " · Исправлений " + task.fixes;
     item.text = [
       r.message || r.code,
-      ...Object.values(r.questions || {}),
+      ...Object.values(r.questions || {}).filter((q) => !r.message?.includes(q)),
       taskDetails(r),
       r.next_action,
       r.minimum_amount ? "Минимальная сумма · " + r.minimum_amount : "",
@@ -827,7 +889,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         if (chat.seq === seq && chat.active && chat.account === s.account) remoteTask(chat, "agent-get");
       }, 900);
   }
-  async function sendMessage() {
+  async function sendMessage(repair = false) {
     const chat = s.dialogs.current(),
       { m, v } = linked(s, chat);
     if ((!s.demo && !s.remote) || !s.online || chat.waiting || !chat.input.trim()) return;
@@ -838,7 +900,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       mid: chat.mid,
       vid: chat.vid,
       account: chat.account,
-      label: accountName(chat.account) + " · " + contextLabel(m, v),
+      label: accountName(chat.account) + " · " + (chat.instrument?.label || contextLabel(m, v)),
       revision: m?.revision,
       role: "user",
       text: chat.input.trim(),
@@ -859,13 +921,14 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         });
       return remoteTask(chat, "ask", {
         text: msg.text,
+        ...(repair ? {repair:true} : {}),
         request_id: msg.id,
         dialog_id: chat.id,
         account_id: chat.account,
         mandate_id: m?.id,
         version_id: v?.id,
         revision: m?.revision,
-        instrument_id: m?.instrument_id,
+        instrument_id: m?.instrument_id || chat.instrument?.id,
       });
     }
     await Promise.all([new Promise((done) => setTimeout(done, 650)), refreshObject(m)]);
@@ -1826,8 +1889,16 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         $("[name=message]")?.focus();
         return;
       }
+      case "mandate-chat":
+        s.dialogs.restore(m, v).inspect = false;
+        s.side = true;
+        if (small()) s.mobile = "rightPane";
+        render();
+        $("[name=message]")?.focus();
+        return;
       case "new-chat":
-        s.dialogs.create();
+        if (!s.agent && m) s.dialogs.create(m.id, v.id);
+        else s.dialogs.create();
         s.detail = null;
         s.tree = false;
         s.chatSearch = "";
@@ -1850,8 +1921,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         render();
         return;
       case "agent-start":
-        s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid);
-        chat.input = "Запусти выбранную версию поручения";
+        s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid).input =
+          "Запусти выбранную версию поручения";
         return sendMessage();
       case "agent-edit":
         $("[name=message]").focus();
@@ -2026,6 +2097,13 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         return guard(() => mutate("versions", { source_version_id: v.id }, context(s)));
       case "save":
         return save(c);
+      case "repair-code":
+        if (!s.remote || !s.online) return notice("Агент недоступен", true);
+        if (c.b.dirty || !c.b.errors?.repairable) return;
+        s.dialogs.create(m.id, v.id).input = "Исправь код в отдельной копии. Сохрани условия и значения параметров.";
+        s.side = true;
+        if (small()) s.mobile = "rightPane";
+        return sendMessage(true);
       case "validate":
         return save(c, true);
       case "stale":

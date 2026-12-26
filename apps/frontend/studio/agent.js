@@ -197,7 +197,7 @@ function resultBody(s, msg) {
     if (r.object) {
       const attrs = 'data-mid="' + r.object.mandate_id + '" data-vid="' + r.object.version_id + '"';
       html += btn("open-result", "Открыть в Студии", "box", attrs);
-      if (["DRAFT", "READY"].includes(r.object.status)) {
+      if (!r.object.empty && ["DRAFT", "READY"].includes(r.object.status)) {
         html +=
           btn("open-result", "Посмотреть код", "box", attrs + ' data-section="Код"') +
           btn("open-result", "Изменить параметры", "box", attrs);
@@ -305,7 +305,7 @@ function resultBody(s, msg) {
 }
 function conversation(s, chat) {
   const { m, v } = linked(s, chat);
-  const label = contextLabel(m, v);
+  const label = chat.instrument?.label || contextLabel(m, v);
   const status = s.remote
     ? "TradeForge Agent · Подключён"
     : s.demo
@@ -374,6 +374,7 @@ const taskStages = {
   EXPLAINING: "Проверяю факты",
 };
 function taskDetails(r) {
+  if (r.object?.empty) return "";
   const labels = {
     instrument: "Инструмент",
     entry: "Вход",
@@ -439,6 +440,7 @@ function agentReport(task) {
   const seconds = (ms) => number(ms / 1000) + " с";
   const limits = { requests: "Запросы", tools: "Инструменты", tokens: "Токены", time: "Время" };
   const outcomes = {
+    EMPTY_DRAFT: "Пустой черновик",
     ROUTE: "Выбран маршрут",
     CLARIFY: "Запрошено уточнение",
     CANDIDATE: "Получен код",

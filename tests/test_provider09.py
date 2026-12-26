@@ -30,9 +30,16 @@ def response(content="OK", calls=None):
     )
 
 
-def call(name):
+def call(name, /, **kwargs):
     return response(
-        None, [{"id": "probe", "type": "function", "function": {"name": name, "arguments": "{}"}}]
+        None,
+        [
+            {
+                "id": "probe",
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(kwargs)},
+            }
+        ],
     )
 
 
@@ -209,12 +216,20 @@ def test_plan_cancel(chat):
         result(
             "PLAN",
             instrument="DEMO",
-            entry="120",
+            entry="При росте",
             actions="buy",
             repetition="once",
             exit_rule="none",
             position_scope="own",
-            parameters={},
+            parameters={
+                "execution": {
+                    "side": "BUY",
+                    "order_type": "MARKET",
+                    "lots": 1,
+                    "conditional": True,
+                    "repeats": 1,
+                }
+            },
             subscriptions=[],
             timers=[],
             examples=["120"],
@@ -324,7 +339,11 @@ def test_offline():
 def test_repairs(chat, mode, n, repeat):
     c, f = chat
     c.app.state.agent.provider.cfg.mode = mode
-    f.answers = [result("ROUTE", intent="generate", complex=False)]
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+    ]
     for i in range(5):
         f.answers.append(
             result(
@@ -332,6 +351,10 @@ def test_repairs(chat, mode, n, repeat):
                 title="demo",
                 description="demo",
                 parameters={},
+                facts=["fact-1", "fact-2"],
+                instrument_id="demo-equity-01",
+                lot_size=10,
+                order={"side": "BUY", "order_type": "MARKET", "lots": 1},
                 source="class Bad(" + str(0 if repeat else i),
             )
         )
@@ -340,7 +363,16 @@ def test_repairs(chat, mode, n, repeat):
     assert row["stage"] == "FAILED" and row["fixes"] == n - 1, row
     if repeat:
         assert row["result"]["code"] == "NO_PROGRESS"
-    assert len(f.bodies) == n + 1
+    assert len(f.bodies) == n + 3
+    for i, payload in enumerate(f.bodies[1:]):
+        assert (payload.get("tool_choice") == "required") == (i < 2)
+        assert {"get_instrument", "get_capabilities", "get_sdk_documentation"} <= {
+            t["function"]["name"] for t in payload["tools"]
+        }
+    for payload in f.bodies[3:]:
+        assert {"get_runtime_documentation", "get_sdk_documentation"} <= {
+            tool["function"]["name"] for tool in payload["tools"]
+        }
     assert not c.get("/api/v1/mandates").json()
 
 
@@ -467,12 +499,18 @@ def test_list_only_selected_account(chat):
     c, f = chat
 
     def ask(text):
+        f.answers = [
+            result("ROUTE", intent="explain", complex=False),
+            call("list_mandates"),
+            result("ANSWER", facts=["fact-1"]),
+        ]
         r = c.post("/ask", json=request_body(text))
         row = wait(c, "/agent/tasks/" + r.json()["task_id"])
         assert row["stage"] == "DONE", row
-        return row["result"]["message"]
+        assert row["result"]["facts"] == ["fact-1"]
+        return json.loads(f.bodies[-1]["messages"][-1]["content"])["data"]
 
-    assert "нет поручений" in ask("Показать мои поручения")
+    assert ask("Показать мои поручения") == []
     for account, name in [("demo-account-01", "Первое"), ("demo-account-02", "Чужое")]:
         r = c.post(
             "/api/v1/mandates",
@@ -490,8 +528,9 @@ def test_list_only_selected_account(chat):
         )
         assert r.status_code == 201
     text = ask("Покажи мои поручения!")
-    assert "Первое" in text and "Черновик" in text and "Чужое" not in text
-    assert not f.bodies
+    assert [r["name"] for r in text] == ["Первое"]
+    assert text[0]["versions"][0]["status"] == "DRAFT"
+    assert len(f.bodies) == 6
     f.answers = [httpx.Response(400, json={"error": {"message": "private"}})]
     row = wait(
         c,
@@ -510,7 +549,10 @@ def test_resolve_share_before_generation(chat):
         update={"name": "Яндекс", "ticker": "YDEX", "lot_size": 1}
     )
     f.answers = [
-        result("ROUTE", intent="generate", complex=False),
+        call("search_instruments", query="Яндекс"),
+        result("ROUTE", intent="generate", complex=False, instrument_id=iid),
+        call("get_instrument"),
+        call("get_capabilities"),
         result("BLOCKED", reason="test", next_action="test"),
     ]
     body = request_body(
@@ -518,52 +560,95 @@ def test_resolve_share_before_generation(chat):
     )
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
     assert row["result"].get("reason") == "test", row
-    assert len(f.bodies) == 2
+    assert len(f.bodies) == 5
+    assert iid not in f.bodies[0]["messages"][-1]["content"]
+    assert "YDEX" in f.bodies[2]["messages"][-1]["content"]
     for payload in f.bodies:
-        assert iid in payload["messages"][-1]["content"]
-    assert "YDEX" in f.bodies[-1]["messages"][-1]["content"]
-    assert f.bodies[-1]["messages"][-1]["content"].endswith(body["text"])
+        assert payload["tools"] and payload["chat_template_kwargs"] == {"enable_thinking": False}
     assert not c.get("/api/v1/mandates").json()
 
 
-def test_choose_share_by_number(chat):
+def test_ambiguous_search_cannot_select_by_guess(chat):
     c, f = chat
-    body = request_body("Купи 1 акцию компания по рыночной цене при росте", instrument_id=None)
-    path = "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"]
-    row = wait(c, path)
-    assert row["stage"] == "WAITING_INPUT" and "DEMO2" in row["result"]["questions"]["instrument"]
-    assert not f.bodies
+    f.answers = [
+        call("search_instruments", query="компания"),
+        result("ROUTE", intent="generate", complex=False, instrument_id="demo-equity-02"),
+    ]
+    body = request_body("Купи 1 акцию компания по рыночной цене", instrument_id=None)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["result"]["code"] == "SELECT_INSTRUMENT"
+    assert not c.get("/api/v1/mandates").json()
+
+
+def generated(**overrides):
+    fields = {
+        "title": "Демо",
+        "description": "Тест",
+        "parameters": {"lots": 1},
+        "instrument_id": "demo-equity-01",
+        "lot_size": 10,
+        "facts": ["fact-1", "fact-2"],
+        "order": {"side": "BUY", "order_type": "MARKET", "lots": 1},
+        "source": "class Invalid(",
+    }
+    return result("CANDIDATE", **(fields | overrides))
+
+
+@pytest.mark.parametrize(
+    ("tools", "fields", "code"),
+    [
+        ([], {}, "MODEL_FACT_REQUIRED"),
+        ([call("get_instrument")], {}, "MODEL_FACT_REQUIRED"),
+        (
+            [call("get_instrument", query="demo-equity-02"), call("get_capabilities")],
+            {},
+            "MODEL_FACT_REQUIRED",
+        ),
+        ([call("get_instrument"), call("get_capabilities")], {"facts": []}, "MODEL_FACT_REQUIRED"),
+        (
+            [call("get_instrument"), call("get_capabilities")],
+            {"lot_size": 1},
+            "INSTRUMENT_MISMATCH",
+        ),
+        (
+            [call("get_instrument"), call("get_capabilities")],
+            {"instrument_id": "other"},
+            "INSTRUMENT_MISMATCH",
+        ),
+    ],
+)
+def test_generation_requires_model_evidence(chat, tools, fields, code):
+    c, f = chat
+    c.app.state.agent.provider.name = "qwen3.6-27b"
+    f.answers = [result("ROUTE", intent="generate", complex=False), *tools, generated(**fields)]
+    if code == "MODEL_FACT_REQUIRED":
+        f.answers.append(generated(**fields))
+    body = request_body("Составь поручение на приобретение 10 акций по рыночной цене")
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "BLOCKED" and row["result"]["code"] == code, row
+    assert all(payload["tools"] for payload in f.bodies)
+    assert not c.get("/api/v1/mandates").json()
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("Купи 1 акцию DEMO по рыночной цене", "INVALID_LOT_SIZE"),
+        ("Реализуй 10 акций DEMO по рынку", "INVALID_PARAMETERS"),
+        ("Приобрети 20 акций DEMO по рынку", "INVALID_PARAMETERS"),
+    ],
+)
+def test_inconsistent_volume_or_direction(chat, text, code):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_fixes = 0
     f.answers = [
         result("ROUTE", intent="generate", complex=False),
-        result("BLOCKED", reason="test", next_action="test"),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(),
     ]
-    c.post(
-        path + "/reply",
-        json={"revision": 1, "action": "answer", "text": "2", "request_id": str(uuid4())},
-    )
-    assert wait(c, path)["result"].get("reason") == "test"
-    assert "demo-equity-02" in f.bodies[-1]["messages"][-1]["content"]
-
-
-def test_market_purchase_does_not_round_to_lot(chat):
-    c, f = chat
-    body = request_body("Купи 1 акцию DEMO по рыночной цене", instrument_id="demo-equity-02")
-    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
-    assert row["stage"] == "BLOCKED" and row["result"]["code"] == "INVALID_LOT_SIZE"
-    assert not f.bodies and not c.get("/api/v1/mandates").json()
-
-
-def test_market_purchase_requires_model_code_without_tools(chat):
-    c, f = chat
-    body = request_body("Купи 10 акций DEMO по рыночной цене", instrument_id=None)
-    f.answers = [response("class Invalid("), response("class Invalid(")]
-    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
-    assert row["stage"] == "FAILED" and row["result"]["code"] == "NO_PROGRESS", row
-    assert row["result"]["source"] == "class Invalid("
-    assert len(f.bodies) == 2
-    for payload in f.bodies:
-        assert not payload.get("tools")
-        assert payload["messages"][-1]["content"].endswith(body["text"])
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body(text)).json()["task_id"])
+    assert row["result"]["diagnostic"]["code"] == code, row
     assert not c.get("/api/v1/mandates").json()
 
 
@@ -583,7 +668,7 @@ def test_unlimited_task_report(chat):
     assert not any(report["limits"].values())
     assert report["requests"] == 3 and report["tokens"] == 24
     assert report["steps"][-1]["tools"] == [{"origin": "model", "name": "get_balance"}]
-    assert report["steps"][0]["tools"][0]["origin"] == "backend"
+    assert not report["steps"][0]["tools"]
 
 
 def test_report_missing_usage(chat):
@@ -601,10 +686,16 @@ def test_output_limit_on_wire(chat, limit):
     c, f = chat
     assert Settings().max_output_tokens == 0
     c.app.state.agent.provider.cfg.max_output_tokens = limit
-    f.answers = [response("class Bad("), response("class Bad(")]
-    body = request_body("Купи 10 акций DEMO по рыночной цене", instrument_id=None)
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(),
+        generated(),
+    ]
+    body = request_body("Купи 10 акций DEMO по рыночной цене")
     row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
-    assert row["fixes"] == 1 and len(f.bodies) == 2
+    assert row["fixes"] == 1 and len(f.bodies) == 5
     for payload in f.bodies:
         caps = [
             payload[k]
@@ -675,3 +766,841 @@ def test_debug_tool_payload(chat, monkeypatch):
     assert wire["content"] is None
     assert wire["tool_calls"][0]["function"] == {"name": "get_balance", "arguments": "{}"}
     assert row["debug"][1]["tool_calls"] == wire["tool_calls"]
+
+
+def test_stream_deadline_with_unlimited_task():
+    from packages.agent.context import Failure
+    from packages.agent.provider import Budget, Client, active
+
+    class Heartbeats(httpx.AsyncByteStream):
+        closed = False
+
+        async def __aiter__(self):
+            for _ in range(50):
+                yield b": heartbeat\n\n"
+                await asyncio.sleep(0.05)
+
+        async def aclose(self):
+            self.closed = True
+
+    async def check():
+        stream = Heartbeats()
+
+        def respond(request):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
+
+        budget = Budget(Settings(timeout_seconds=1, task_seconds=0))
+        token = active.set(budget)
+        try:
+            async with (
+                Client(transport=httpx.MockTransport(respond)) as client,
+                client.stream("GET", "https://model.test/") as response,
+            ):
+                with pytest.raises(Failure, match="MODEL_TIMEOUT"):
+                    await response.aread()
+            assert stream.closed and budget.error == "MODEL_TIMEOUT"
+        finally:
+            active.reset(token)
+
+    asyncio.run(check())
+
+
+def test_missing_refs_feedback_uses_only_actual_tool_results(chat):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_fixes = 0
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_capabilities"),
+        call("get_instrument"),
+        generated(facts=[]),
+        generated(),
+    ]
+    body = request_body("Купи 1 лот")
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "FAILED" and "diagnostic" in row["result"], row
+    assert len(f.bodies) == 5
+    for payload in f.bodies[-2:]:
+        assert "→ fact-" not in payload["messages"][0]["content"]
+        assert {"get_instrument", "get_capabilities", "get_sdk_documentation"} <= {
+            t["function"]["name"] for t in payload["tools"]
+        }
+    assert "проверяемые ссылки" in f.bodies[-1]["messages"][-1]["content"]
+    assert not c.get("/api/v1/mandates").json()
+
+
+def limit_source():
+    from pathlib import Path
+
+    source = Path("tests/fixtures/market_purchase.py").read_text()
+    return "from decimal import Decimal\n" + source.replace(
+        "parameters = {",
+        'parameters = {"limit_price":{"type":"decimal","name":"Лимитная цена","unit":"₽"},',
+    ).replace(
+        'order_type="MARKET"', 'order_type="LIMIT",limit_price=Decimal(c.parameters["limit_price"])'
+    )
+
+
+def generate_limit(c, f, text, values, **extra):
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(
+            source=limit_source(),
+            order={"side": "BUY", "order_type": "LIMIT"},
+            parameters=values,
+            **extra,
+        ),
+    ]
+    return wait(c, "/agent/tasks/" + c.post("/ask", json=request_body(text)).json()["task_id"])
+
+
+@pytest.mark.parametrize(
+    ("text", "values", "extra", "expected"),
+    [
+        ("Сформируй поручение на лимитную покупку", {}, {}, {}),
+        ("Подготовь лимитную покупку двух лотов", {"lots": 2}, {}, {"lots": 2}),
+        (
+            "Купи лимитной заявкой по 305,50",
+            {"limit_price": "305.50"},
+            {},
+            {"limit_price": "305.50"},
+        ),
+        ("Купи 20 акций лимитной заявкой", {}, {"shares": 20}, {"lots": 2}),
+    ],
+)
+def test_incomplete_limit_draft(chat, text, values, extra, expected):
+    c, f = chat
+    c.app.state.agent.lab = mock_preview
+    row = generate_limit(c, f, text, values, **extra)
+    assert row["stage"] == "DONE", row["result"]
+    (card,) = c.get("/api/v1/mandates").json()
+    (v,) = card["versions"]
+    assert v["status"] == "DRAFT" and v["parameters"] == expected and not v["runtime_info"]
+    assert all(p["required"] and p["default"] is None for p in card["parameter_schema"])
+    assert "TESTING" in [step["stage"] for step in row["report"]["steps"]]
+    endpoint = f"/api/v1/mandates/{card['id']}/versions/{v['id']}"
+    rev = {"revision": card["revision"]}
+    assert c.post(endpoint + "/validate", json=rev).status_code == 422
+    assert c.post(endpoint + "/start", json=rev).status_code == 409
+    assert len(f.bodies) == 4
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_market_template_without_volume(chat, side):
+    from pathlib import Path
+
+    c, f = chat
+    c.app.state.agent.lab = mock_preview
+    source = (
+        Path("tests/fixtures/market_purchase.py")
+        .read_text()
+        .replace('side="BUY"', f'side="{side}"')
+    )
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(source=source, parameters={}, order={"side": side, "order_type": "MARKET"}),
+    ]
+    text = "Составь поручение на рыночную продажу" if side == "SELL" else "Оформи рыночную покупку"
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body(text)).json()["task_id"])
+    assert row["stage"] == "DONE", row
+    (card,) = c.get("/api/v1/mandates").json()
+    assert [p["key"] for p in card["parameter_schema"]] == ["lots"]
+    assert card["versions"][0]["parameters"] == {}
+    assert card["versions"][0]["status"] == "DRAFT"
+
+
+@pytest.mark.parametrize(
+    "defect", ["default", "zero", "unused", "wrong_price", "lot_fraction", "malformed"]
+)
+def test_reject_invalid_draft(chat, defect):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_fixes = 0
+    source = limit_source()
+    values = {}
+    text = "Сформируй поручение на лимитную покупку"
+    if defect == "default":
+        source = source.replace('"minimum": 1', '"minimum": 1, "default": 1')
+    elif defect == "zero":
+        values["lots"] = 0
+    elif defect == "unused":
+        source = source.replace('c.parameters["lots"]', "1")
+    elif defect == "wrong_price":
+        text += " по 122,35 рубля"
+        values["limit_price"] = "122.36"
+    elif defect == "lot_fraction":
+        text += " 11 акций"
+        values["lots"] = 1
+    else:
+        source = "from tradeforge import Mandate\nclass Invalid("
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_capabilities"),
+        call("get_instrument"),
+        generated(source=source, parameters=values, order={"side": "BUY", "order_type": "LIMIT"}),
+    ]
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=request_body(text)).json()["task_id"])
+    if defect == "lot_fraction":
+        assert row["stage"] == "BLOCKED" and row["result"]["code"] == "INVALID_LOT_SIZE"
+        assert "11 шт." in row["result"]["message"] and "10 шт." in row["result"]["message"]
+    else:
+        assert row["stage"] == "FAILED" and "diagnostic" in row["result"], row
+    assert not c.get("/api/v1/mandates").json()
+
+
+def test_parameterized_order_words():
+    from apps.backend.planning import constraints
+
+    required = constraints(
+        "Продай один лот DEMO по рынку один раз сразу после запуска.", [], 20, 10
+    )
+    assert required == {"side": "SELL", "order_type": "MARKET", "lots": 1, "repeats": 1}
+
+
+def mock_preview(candidate, steps, *, lot, initial, units):
+    assert candidate.parameters["lots"] >= 1
+    return [{"units": 0 if units else lot * candidate.parameters["lots"], "status": "COMPLETED"}]
+
+
+@pytest.mark.parametrize(
+    ("statement", "field", "actual"),
+    [
+        ('c.state["placed"] = True', "state", "placed"),
+        ('print(c.parameters["side"])', "parameters", "side"),
+        ('print(c.parameters.get("order_type"))', "parameters", "order_type"),
+    ],
+)
+def test_unbound_handler_symbol(statement, field, actual):
+    from packages.agent.checks import static_check
+    from packages.domain.mandates import Problem
+
+    source = f"""from tradeforge import Mandate
+class Test(Mandate):
+    parameters={{}}
+    state={{}}
+    timers=[{{"name":"one","seconds":0,"once":True}}]
+    def on_timer(self,c,event):
+        {statement}
+"""
+    with pytest.raises(Problem) as failure:
+        static_check(source)
+    d = failure.value.details
+    assert (d["handler"], d["line"], d["column"]) == ("on_timer", 7, 9 + statement.index('"'))
+    assert (d["field"], d["actual"], d["expected"]) == (field, actual, [])
+
+
+def test_missing_event_source():
+    from packages.agent.checks import static_check
+    from packages.domain.mandates import Problem
+
+    with pytest.raises(Problem) as failure:
+        static_check(
+            "from tradeforge import Mandate\nclass Test(Mandate):\n parameters={}\n state={}\n def on_start(self,c): pass"
+        )
+    assert failure.value.details["field"] == "subscriptions"
+
+
+def test_preview_fix(chat):
+    from packages.domain.mandates import Problem
+
+    c, f = chat
+    attempts = []
+
+    def preview(candidate, *args, **kwargs):
+        attempts.append(candidate.parameters)
+        if len(attempts) == 1:
+            raise Problem("BEHAVIOR_MISMATCH", "Проверьте исполнение")
+        return mock_preview(candidate, *args, **kwargs)
+
+    c.app.state.agent.lab = preview
+    order = {"side": "BUY", "order_type": "LIMIT"}
+    bad = limit_source().replace('side="BUY"', 'side="SELL"')
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(source=bad, order=order, parameters={}),
+        generated(source=limit_source(), order=order, parameters={}),
+    ]
+    row = wait(
+        c,
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body("Подготовь лимитную покупку")).json()["task_id"],
+    )
+    assert row["stage"] == "DONE" and row["fixes"] == 1, row
+    assert len(attempts) == 2
+    assert "BEHAVIOR_MISMATCH" in str(f.bodies[-1]) and "MarketPurchase" in str(f.bodies[-1])
+    (m,) = c.get("/api/v1/mandates").json()
+    assert m["versions"][0]["parameters"] == {}
+
+
+@pytest.mark.parametrize(
+    ("expression", "stage"),
+    [
+        ("missing_name", "ruff"),
+        ('c.sdk.place_order(side="BUY", lots=c.parameters["label"])  # pyright: ignore', "pyright"),
+    ],
+)
+def test_original_source_coordinates(expression, stage):
+    from packages.agent.checks import static_check
+    from packages.agent.diagnostics import diagnostic
+    from packages.domain.mandates import Problem
+
+    source = f"""from tradeforge import Mandate
+
+# исходный комментарий
+class Test(Mandate):
+    parameters={{"label":{{"type":"string"}}}}
+    state={{}}
+    timers=[{{"name":"one","seconds":0,"once":True}}]
+    def on_timer(self,c,event): {expression}
+"""
+    with pytest.raises(Problem) as failure:
+        static_check(source)
+    diag = diagnostic(failure.value, source, "static")
+    assert diag["stage"] == stage and diag["handler"] == "on_timer" and diag["line"] == 8
+    assert source.splitlines()[7][diag["column"] - 1 :].startswith(("missing_name", "c.parameters"))
+
+
+def test_preview_unavailable_no_repair(chat):
+    from packages.domain.mandates import Problem
+
+    c, f = chat
+
+    def unavailable(*args, **kwargs):
+        raise Problem("RUNTIME_UNAVAILABLE", "Недоступен Worker")
+
+    c.app.state.agent.lab = unavailable
+    row = generate_limit(c, f, "Подготовь лимитную покупку", {})
+    assert row["stage"] == "BLOCKED" and row["result"]["code"] == "RUNTIME_UNAVAILABLE"
+    assert row["fixes"] == 0 and not c.get("/api/v1/mandates").json()
+
+
+@pytest.mark.parametrize("name,stage", [("get_balance", "DONE"), ("get_instrument", "BLOCKED")])
+def test_answer_requires_balance_source(chat, name, stage):
+    c, f = chat
+    f.answers = [
+        result("ROUTE", intent="explain", complex=False),
+        call(name),
+        result("ANSWER", facts=["fact-1"]),
+    ]
+    row = wait(
+        c, "/agent/tasks/" + c.post("/ask", json=request_body("Какой баланс?")).json()["task_id"]
+    )
+    assert row["stage"] == stage, row
+
+
+def test_alias_reads_and_rebinding(chat):
+    c, f = chat
+    previews = []
+
+    def preview(candidate, *args, **kwargs):
+        previews.append(candidate.parameters)
+        return mock_preview(candidate, *args, **kwargs)
+
+    c.app.state.agent.lab = preview
+    source = (
+        limit_source()
+        .replace(
+            "        order = c.sdk",
+            """        p={"order_id":"ok"}
+        label=p["order_id"]
+        p=c.parameters
+        order = c.sdk""",
+        )
+        .replace('c.parameters["lots"]', 'p["lots"]')
+        .replace(
+            "        self.check(c, order)\n",
+            '        p={"order_id":label}\n        label=p["order_id"]\n        self.check(c, order)\n',
+            1,
+        )
+    )
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_sdk_documentation"),
+        call("get_capabilities"),
+        call("get_instrument"),
+        generated(
+            facts=["fact-2", "fact-3"],
+            source=source,
+            parameters={"lots": 7},
+            order={"side": "BUY", "order_type": "LIMIT"},
+        ),
+    ]
+    row = wait(
+        c,
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body("Купи 7 лотов лимитной заявкой")).json()["task_id"],
+    )
+    assert row["stage"] == "DONE", row
+    assert previews == [{"lots": 7, "limit_price": "118"}]
+    assert row["result"]["object"]["parameters"] == {"lots": 7}
+
+
+def test_smoke_is_not_behavioral_approval():
+    from types import SimpleNamespace
+
+    from apps.backend.lab import validate_draft
+    from packages.domain.mandates import Problem
+
+    version = SimpleNamespace(generation_info={"validation": {"lot_size": 10}})
+    mandate = SimpleNamespace(name="A", description="B", script=limit_source())
+    with pytest.raises(Problem, match="сценария"):
+        validate_draft(
+            lambda *args, **kwargs: pytest.fail("unverified smoke"), mandate, version, {}
+        )
+
+
+def test_same_candidate_corrected_share_count(chat):
+    c, f = chat
+    c.app.state.agent.lab = mock_preview
+    candidate = {
+        "source": limit_source(),
+        "order": {"side": "BUY", "order_type": "LIMIT"},
+        "parameters": {},
+    }
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(**candidate, shares=11),
+        generated(**candidate, shares=20),
+    ]
+    row = wait(
+        c,
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body("Купи 20 акций лимитной заявкой")).json()["task_id"],
+    )
+    assert row["stage"] == "DONE" and row["result"]["object"]["parameters"] == {"lots": 2}, row
+
+
+def test_candidate_envelope_after_facts_and_on_retry(chat):
+    c, f = chat
+    c.app.state.agent.lab = mock_preview
+    candidate = generated(
+        source=limit_source(), order={"side": "BUY", "order_type": "LIMIT"}, parameters={}
+    )
+    malformed = json.loads(candidate.json()["choices"][0]["message"]["content"])
+    for key in (
+        "source",
+        "parameters",
+        "facts",
+        "instrument_id",
+        "lot_size",
+        "title",
+        "description",
+    ):
+        malformed[key] = malformed["result"].pop(key)
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        response(json.dumps(malformed)),
+        candidate,
+    ]
+    row = wait(
+        c,
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body("Подготовь лимитную покупку")).json()["task_id"],
+    )
+    assert row["stage"] == "DONE" and row["result"]["object"]["parameters"] == {}, row
+    assert len(f.bodies) == 5
+    for i, body in enumerate(f.bodies):
+        system = body["messages"][0]["content"]
+        assert ("единственным корневым ключом result" in system) == (i >= 3)
+        if i >= 3:
+            assert "Не спрашивай эти числа" in system and "fact-1" not in system
+            assert "На этом шаге не пиши код" not in system
+
+
+@pytest.mark.parametrize(
+    ("declaration", "padding", "actual", "reason", "column"),
+    [
+        ("arbitrary_setting = 42", 0, "arbitrary_setting", "Неизвестное поле", 5),
+        ("arbitrary_setting = 42", 8, "arbitrary_setting", "Неизвестное поле", 5),
+        ("state = {}", 3, "state", "объявлено повторно", 5),
+        ("option: str = 'private'", 2, "AnnAssign", "Узел AnnAssign", 5),
+        ("'private'", 4, "Expr", "Узел Expr", 5),
+        ("ключ = other = 1", 1, 2, "целей", 12),
+        ("a, b = 1, 2", 1, "Tuple", "Цель присваивания", 5),
+    ],
+)
+def test_declaration_diagnostic(declaration, padding, actual, reason, column):
+    from packages.agent.checks import static_check
+    from packages.agent.context import Bundle
+    from packages.agent.diagnostics import diagnostic
+    from packages.domain.mandates import Problem
+    from packages.mandate_runtime.v1.contract import FIELDS
+
+    source = (
+        "from tradeforge import Mandate\nclass Test(Mandate):\n    parameters = {}\n    state = {}\n\n"
+        + "\n" * padding
+        + "    "
+        + declaration
+        + "\n"
+    )
+    with pytest.raises(Problem) as failure:
+        static_check(source)
+    diag = diagnostic(failure.value, source, "static")
+    assert diag["stage"] == "contract" and diag["handler"] is None
+    assert (diag["line"], diag["column"]) == (6 + padding, column)
+    assert diag["actual"] == actual and diag["expected"] == sorted(FIELDS)
+    assert reason in diag["hint"] and "private" not in str(diag)
+    assert ", ".join(sorted(FIELDS)) in Bundle().files["contract"]
+
+
+def test_bad_declaration_reaches_fix(chat):
+    c, f = chat
+    c.app.state.agent.provider.cfg.max_fixes = 1
+    bad = limit_source().replace("    timers =", "    custom_marker = 27\n    timers =")
+    f.answers = [
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(source=bad),
+        generated(source=bad),
+    ]
+    row = wait(
+        c, "/agent/tasks/" + c.post("/ask", json=request_body("Купи 1 лот")).json()["task_id"]
+    )
+    assert row["result"]["code"] == "NO_PROGRESS", row
+    message = f.bodies[-1]["messages"][-1]["content"]
+    assert "Неизвестное поле класса «custom_marker»" in message
+    assert '"column": 5' in message and '"actual": "custom_marker"' in message
+
+
+def volume_question(field="quantity_unit"):
+    return result(
+        "CLARIFY",
+        intent="generate",
+        target=None,
+        missing_fields=[field],
+        questions={field: "Лоты или акции?"},
+    )
+
+
+def volume_dialog(c, text, reply):
+    path = "/agent/tasks/" + c.post("/ask", json=request_body(text)).json()["task_id"]
+    row = wait(c, path)
+    assert row["stage"] == "WAITING_INPUT", row
+    body = {
+        "request_id": str(uuid4()),
+        "action": "answer",
+        "text": reply,
+        "revision": row["revision"],
+    }
+    assert c.post(path + "/reply", json=body).status_code == 202
+    resolved = wait(c, path)
+    assert resolved["task_id"] == row["task_id"]
+    return resolved
+
+
+@pytest.mark.parametrize(
+    ("lot", "text", "answer", "lots", "shares"),
+    [
+        (10, "Купи 10 по рынку", "10 акций", 1, 10),
+        (1, "Купи 5 по рынку", "акции", 5, 5),
+        (5, "Купи 10 по рынку", "в акциях", 2, 10),
+        (10, "Купи 5 лотов по рынку", "5 лотов", 5, None),
+        (10, "Купи по рынку", "5", 5, None),
+        (10, "Купи 5 по рынку", "лотами", 5, None),
+    ],
+)
+def test_volume_reply(chat, lot, text, answer, lots, shares):
+    from pathlib import Path
+
+    c, f = chat
+    adapter = c.app.state.engine.sdk._adapter
+    iid = request_body(text)["instrument_id"]
+    adapter._instruments[iid] = adapter._instruments[iid].model_copy(update={"lot_size": lot})
+
+    def simulate(candidate, *args, **kwargs):
+        assert candidate.parameters == {"lots": lots}
+        return [{"status": "COMPLETED", "units": lot * lots}]
+
+    c.app.state.agent.lab = simulate
+    f.answers = [
+        volume_question("quantity" if answer.isdigit() else "quantity_unit"),
+        volume_question(),
+        result("ROUTE", intent="generate", complex=False),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(
+            source=Path("tests/fixtures/market_purchase.py").read_text(),
+            lot_size=lot,
+            shares=shares,
+            parameters={} if shares else {"lots": lots},
+            order={"side": "BUY", "order_type": "MARKET"},
+        ),
+    ]
+    row = volume_dialog(c, text, answer)
+    assert row["stage"] == "DONE", row
+    assert row["result"]["object"]["parameters"] == {"lots": lots}
+    for wire in f.bodies[1:3]:
+        prompt = wire["messages"][-1]["content"]
+        assert prompt.rfind(answer) > prompt.rfind(text) and "Лоты или акции?" in prompt
+    assert "Не повторяй вопрос" in f.bodies[2]["messages"][-1]["content"]
+    assert not adapter._orders
+
+
+@pytest.mark.parametrize(
+    ("text", "answer", "code"),
+    [
+        ("Купи 5 по рынку", "акции", "INVALID_LOT_SIZE"),
+        ("Купи 5 лотов", "акции", "VOLUME_CONFLICT"),
+        ("Купи 5 лотов", "6 лотов", "VOLUME_CONFLICT"),
+        ("Купи по рынку", "минус два", "INVALID_LOT_SIZE"),
+        ("Купи 5 по рынку", "лоты", "VOLUME_UNRESOLVED"),
+    ],
+)
+def test_volume_reply_blocked(chat, text, answer, code):
+    c, f = chat
+    f.answers = [volume_question() for _ in range(3)]
+    row = volume_dialog(c, text, answer)
+    assert row["stage"] == "BLOCKED" and row["result"]["code"] == code, row
+    if answer == "акции":
+        assert "10 шт." in row["result"]["message"]
+    assert len(f.bodies) <= 3 and not c.get("/api/v1/mandates").json()
+
+
+@pytest.mark.parametrize(
+    "text,selected",
+    [
+        ("Создай поручение для DEMO", None),
+        ("Создай пустое поручение для DEMO", None),
+        ("Создай поручение DEMO", None),
+        ("Для DEMO мне нужен новый пустой черновик, пожалуйста", None),
+        ("Создать поручение с тикером DEMO", None),
+        ("Создай пустое поручение по demo", None),
+        ("Создай поручение на DEMO", "demo-equity-01"),
+    ],
+)
+def test_native_empty_draft(chat, text, selected):
+    c, f = chat
+    f.answers = [
+        call("search_instruments", query="DEMO"),
+        call("create_mandate_draft", instrument_id="demo-equity-01"),
+    ]
+    body = request_body(text, instrument_id=selected)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "DONE", row["result"]
+    ref = row["result"]["object"]
+    assert ref["ticker"] == "DEMO" and ref["status"] == "DRAFT" and ref["parameters"] == {}
+    assert [t for step in row["report"]["steps"] for t in step["tools"]] == [
+        {"origin": "model", "name": name} for name in ("search_instruments", "create_mandate_draft")
+    ]
+    assert len(f.bodies) == 2
+    c.app.state.agent.tasks.clear()
+    assert c.post("/ask", json=body).json()["result"]["object"] == ref
+    cards = c.get("/api/v1/mandates").json()
+    assert len(cards) == 1 and cards[0]["script"] == "" and cards[0]["executor"] == "python"
+
+
+@pytest.mark.parametrize(
+    "text,query,iid",
+    [
+        ("Не создавай поручение для DEMO", "DEMO", "demo-equity-01"),
+        ("Создать поручение с тикером DEMO?", "DEMO", "demo-equity-01"),
+        ("Создай поручение для DEMO", None, "demo-equity-01"),
+        ("Создай поручение для DEMO", "DEM", "demo-equity-01"),
+        ("Создай поручение для SBER", "DEMO", "demo-equity-01"),
+        ("Создай поручение для DEMO", "DEMO", "other"),
+        ("Как создать поручение для DEMO?", "DEMO", "demo-equity-01"),
+        ("Создай поручение для DEMO на покупку", "DEMO", "demo-equity-01"),
+        ("Купи DEMO", "DEMO", "demo-equity-01"),
+        ("Создай поручение для DEMO. Запусти его", "DEMO", "demo-equity-01"),
+    ],
+)
+def test_invalid_empty_draft(chat, text, query, iid):
+    c, f = chat
+    if query:
+        f.answers.append(call("search_instruments", query=query))
+    f.answers.append(call("create_mandate_draft", instrument_id=iid))
+    body = request_body(text, instrument_id=None)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "BLOCKED", row["result"]
+    assert c.get("/api/v1/mandates").json() == []
+
+
+def test_duplicate_ticker_draft(chat):
+    c, f = chat
+    instruments = c.app.state.engine.sdk._adapter._instruments
+    instruments["other"] = instruments["demo-equity-01"].model_copy(
+        update={"instrument_id": "other"}
+    )
+    f.answers = [
+        call("search_instruments", query="DEMO"),
+        call("create_mandate_draft", instrument_id="demo-equity-01"),
+    ]
+    body = request_body("Создай пустое поручение для DEMO", instrument_id=None)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "BLOCKED"
+    assert c.get("/api/v1/mandates").json() == []
+
+
+def test_draft_edit_chain(chat):
+    from pathlib import Path
+
+    c, f = chat
+    c.app.state.agent.lab = mock_preview
+    base = "/api/v1/mandates"
+
+    def run(body, *responses):
+        f.answers = list(responses)
+        return wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+
+    create = request_body("Создай поручение DEMO с названием Тест", instrument_id=None)
+    row = run(
+        create,
+        result("ROUTE", intent="generate", complex=False),
+        call("search_instruments", query="DEMO"),
+        call("create_mandate_draft", instrument_id="demo-equity-01", name="Тест"),
+    )
+    assert row["stage"] == "DONE", row["result"]
+
+    def selected(text):
+        (card,) = c.get(base).json()
+        return request_body(
+            text,
+            mandate_id=card["id"],
+            version_id=card["versions"][0]["id"],
+            revision=card["revision"],
+        )
+
+    update = selected("Назови его „Лимитная покупка“")
+    row = run(
+        update,
+        result("ROUTE", intent="modify", complex=False),
+        call("get_mandate"),
+        call("edit_mandate_draft", name="Лимитная покупка"),
+    )
+    assert row["stage"] == "DONE", row["result"]
+    assert c.post("/ask", json=update | {"request_id": str(uuid4())}).status_code == 409
+    row = run(
+        selected("Назначение — Наблюдение"),
+        call("get_mandate"),
+        call("edit_mandate_draft", description="Наблюдение"),
+    )
+    assert row["stage"] == "DONE", row["result"]
+    before = c.get(base).json()
+    assert before[0]["name"] == "Лимитная покупка" and not before[0]["script"]
+    row = run(selected("Назови его Иное"), call("edit_mandate_draft", name="Иное"))
+    assert row["stage"] == "BLOCKED" and c.get(base).json() == before
+    for text, args in [
+        ("Как назови его Иное?", {"name": "Иное"}),
+        ("Пожалуйста, не переименовывай в Иное", {"name": "Иное"}),
+        ("Назови его Иное", {"name": "Иное", "description": "Другое"}),
+        ("Назови его Иное", {"name": "Подмена"}),
+        ("Назови его Иное", {"code": True}),
+        ("Теперь напиши код", {"code": True, "name": "Подмена"}),
+    ]:
+        row = run(selected(text), call("get_mandate"), call("edit_mandate_draft", **args))
+        assert row["stage"] == "BLOCKED" and c.get(base).json() == before
+    row = run(
+        selected("Напиши код"),
+        *[result("ROUTE", intent="generate", complex=False) for _ in range(2)],
+    )
+    assert row["stage"] == "BLOCKED" and c.get(base).json() == before
+    row = run(
+        selected("Теперь напиши код рыночной покупки"),
+        call("get_mandate"),
+        call("edit_mandate_draft", code=True),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(facts=["fact-2", "fact-3"]),
+        generated(facts=["fact-2", "fact-3"]),
+    )
+    assert row["stage"] == "FAILED" and c.get(base).json() == before
+    source = Path("tests/fixtures/market_purchase.py").read_text()
+    row = run(
+        selected("Теперь напиши код рыночной покупки"),
+        call("get_mandate"),
+        call("get_mandate_code"),
+        call("edit_mandate_draft", code=True),
+        call("get_instrument"),
+        call("get_capabilities"),
+        generated(
+            source=source,
+            parameters={},
+            facts=["fact-3", "fact-4"],
+            order={"side": "BUY", "order_type": "MARKET"},
+        ),
+    )
+    assert row["stage"] == "DONE", row["result"]
+    (card,) = c.get(base).json()
+    assert card["id"] == update["mandate_id"] and card["versions"][0]["id"] == update["version_id"]
+    assert (
+        card["script"] == source
+        and card["name"] == "Лимитная покупка"
+        and card["description"] == "Наблюдение"
+    )
+    c.app.state.agent.tasks.clear()
+    for body in (create, update):
+        assert c.post("/ask", json=body).json()["result"]["object"]["mandate_id"] == card["id"]
+
+
+def test_repeated_draft_route_is_not_a_generation(chat):
+    c, f = chat
+    f.answers = [result("ROUTE", intent="generate", complex=False) for _ in range(2)]
+    body = request_body("Создай поручение для DEMO", instrument_id=None)
+    row = wait(c, "/agent/tasks/" + c.post("/ask", json=body).json()["task_id"])
+    assert row["stage"] == "BLOCKED"
+    assert len(f.bodies) == 2
+    assert "create_mandate_draft" in f.bodies[-1]["messages"][-1]["content"]
+    assert c.get("/api/v1/mandates").json() == []
+
+
+@pytest.mark.parametrize(
+    "initial,answer,query,success",
+    [
+        ("Сделай шаблон поручения", "Яндекс", "Яндекс", True),
+        ("Яндекс", "YDEX пустое поручение", "YDEX", True),
+        ("YDEX", "python-поручение", "YDEX", True),
+        ("Сделай шаблон поручения", "Не создавай YDEX", "YDEX", False),
+        ("Сделай шаблон поручения", "SBER", "YDEX", False),
+        ("Купи YDEX", "пустое поручение", "YDEX", False),
+    ],
+)
+def test_draft_after_reply(chat, initial, answer, query, success):
+    c, f = chat
+    iid = "demo-equity-01"
+    instruments = c.app.state.engine.sdk._adapter._instruments
+    instruments[iid] = instruments[iid].model_copy(update={"name": "Яндекс", "ticker": "YDEX"})
+    f.answers = [
+        result(
+            "CLARIFY",
+            intent="draft",
+            target=None,
+            missing_fields=["instrument"],
+            questions={"instrument": "Для какой бумаги?"},
+        )
+    ]
+    path = (
+        "/agent/tasks/"
+        + c.post("/ask", json=request_body(initial, instrument_id=None)).json()["task_id"]
+    )
+    row = wait(c, path)
+    assert row["stage"] == "WAITING_INPUT"
+    if success:
+        f.answers.append(result("ROUTE", intent="generate", complex=False))
+    f.answers.extend(
+        [call("search_instruments", query=query), call("create_mandate_draft", instrument_id=iid)]
+    )
+    assert (
+        c.post(
+            path + "/reply",
+            json={
+                "request_id": str(uuid4()),
+                "revision": row["revision"],
+                "action": "answer",
+                "text": answer,
+            },
+        ).status_code
+        == 202
+    )
+    row = wait(c, path)
+    assert "create_mandate_draft" in [t["function"]["name"] for t in f.bodies[1]["tools"]]
+    assert row["stage"] == ("DONE" if success else "BLOCKED"), row["result"]
+    assert len(c.get("/api/v1/mandates").json()) == int(success)

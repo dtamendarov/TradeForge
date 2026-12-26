@@ -402,7 +402,6 @@ function actions({ m, v, b, a }) {
     if (!check && m.template_id && v.blocked_reason) return esc(v.blocked_reason);
     if (!check && a && m.template_id) return "Дождитесь исполнения или отмены заявки";
     return (
-      (!b.dirty && b.errors?.repairable ? btn("repair-code", "Исправить с агентом", "box write") : "") +
       (b.dirty ? btn("save", "Сохранить", "box write") : "") +
       btn(
         check ? "validate" : "start",

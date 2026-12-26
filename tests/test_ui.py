@@ -610,85 +610,6 @@ def test_rt01_upload(page, filename):
     expect(page.locator(".headline")).to_contain_text("Отменена")
 
 
-@pytest.mark.parametrize("debug", [False, True])
-def test_remote_agent_shared(page, debug):
-    from pathlib import Path
-
-    from apps.frontend.mandates import TEMPLATE
-
-    path = Path("apps/frontend/studio")
-    source = "\n".join(
-        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
-    )
-    page.goto(STUDIO + "/_stcore/health")
-    page.evaluate(
-        """async ({source,template,debug})=>{
-      const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
-      const host=document.createElement("section")
-      document.body.replaceChildren(host)
-      const parentElement=host.attachShadow({mode:"open"})
-      window.calls=[]
-      function deliver(command={},reply){
-        const data={debug,id:command.id,online:true,accounts:["a"],instruments:[],cards:[],agent_status:"READY",
-          version:{version:"test"},health:{adapter:"mock"},events:[],template,reply}
-        module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
-          if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
-          window.calls.push(cmd.action)
-          const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
-          const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
-          if(debug) {
-            task.debug_config={mode:"agent_v3",model:"test"}
-            task.debug_requests=[{step:1,attempt:1,system:["<b>test</b>"],tools:[{function:{name:"get_balance"}}],settings:{stream:true}}]
-            task.debug=[{step:1,expected:"JSON",finish:"stop",content:"test content",tool_calls:[]}]
-          }
-          task.report={model:"test",requests:1,tools:1,tokens:8,ms:1234,limits:{tokens:0},
-            steps:[{stage:"INTAKE",ms:1234,input:5,output:3,http:[200],outcome:"ROUTE",
-              tools:[{origin:"backend",name:"search_instruments"}]}]}
-          queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
-        }})
-      }
-      deliver()
-    }""",
-        {"source": source, "template": TEMPLATE, "debug": debug},
-    )
-    box = page.locator("[name=message]")
-    box.fill("Создай поручение")
-    box.press("Enter")
-    click(page, "Агент")
-    click(page, "Согласовать логику")
-    expect(page.locator("#chat")).to_contain_text("Версия сохранена")
-    report = page.locator("#chat .agent-report").last
-    report.locator("summary").click()
-    expect(report.locator("ol")).to_be_visible()
-    expect(report).to_contain_text("Backend · search_instruments")
-    expect(report).to_contain_text("вход 5 · выход 3")
-    expect(report).to_contain_text("Суммарные лимиты задачи отключены")
-    if debug:
-        click(page, "Отладка")
-        config = page.locator('[data-step="demo-config"]')
-        config.locator("summary").click()
-        expect(config.locator("pre")).to_contain_text("agent_v3")
-        step = page.locator('[data-step="demo-0"]')
-        step.locator(":scope > summary").click()
-        for key, text in [
-            ("request-1-system", "<b>test</b>"),
-            ("request-1-tools", "get_balance"),
-            ("response-0-0", "tool_calls"),
-        ]:
-            panel = step.locator(f'[data-step="demo-{key}"]')
-            panel.locator("summary").click()
-            expect(panel.locator("pre")).to_be_visible()
-            expect(panel.locator("pre")).to_contain_text(text)
-        expect(step.locator("pre b")).to_have_count(0)
-        step.locator(":scope > summary").click()
-        expect(step.locator("pre").first).not_to_be_visible()
-        click(page, "Чат")
-        expect(page.locator("#chat")).to_contain_text("Версия сохранена")
-    else:
-        expect(page.get_by_role("button", name="Отладка")).to_have_count(0)
-    assert page.evaluate("window.calls") == ["ask", "agent-get", "agent-reply"]
-
-
 def test_mandate_chat_while_general_chat_is_busy():
     from pathlib import Path
 
@@ -719,12 +640,8 @@ def test_mandate_chat_while_general_chat_is_busy():
               if(cmd.action==="instrument")return queueMicrotask(()=>deliver(cmd,
                 {ok:true,data:{instrument_id:"mock-id",ticker:"MOCK",name:"Бумага"}}))
               if(cmd.action==="ask")requests.push(cmd.body)
-              if(cmd.action==="agent-reply")window.clarification=cmd.body
-              if(cmd.body.instrument_id==="mock-id")return queueMicrotask(()=>deliver(cmd,{ok:true,data:{
-                task_id:"volume",stage:"WAITING_INPUT",revision:4,fixes:0,
-                result:{kind:"CLARIFY",message:"Уточнение",missing_fields:["quantity_unit"],questions:{quantity_unit:"Лоты или акции?"}}}}))
               const scoped=!!cmd.body.mandate_id
-              const task={task_id:scoped?"second":"first",stage:scoped?"DONE":"INTAKE",
+              const task={task_id:scoped?"second":"first",stage:scoped?"DONE":"RUNNING",
                 result:scoped?{message:"Ответ по поручению"}:{},fixes:0}
               queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
             }})
@@ -767,14 +684,6 @@ def test_mandate_chat_while_general_chat_is_busy():
         third = page.evaluate("requests[2]")
         assert third["instrument_id"] == "mock-id" and not third.get("mandate_id")
         assert third["dialog_id"] != second["dialog_id"]
-        expect(page.locator("#chat")).to_contain_text("Лоты или акции?")
-        box.fill("в акциях")
-        box.press("Enter")
-        page.wait_for_function("!!window.clarification", timeout=3000)
-        reply = page.evaluate("window.clarification")
-        assert reply["task_id"] == "volume" and reply["revision"] == 4
-        assert reply["action"] == "answer" and reply["text"] == "в акциях"
-        assert page.evaluate("requests.length") == 3
         browser.close()
 
 
@@ -853,7 +762,7 @@ def test_agent_parameter_editor():
               if(cmd.action==="save")card.versions[0].parameters=cmd.body.parameters
               if(cmd.action==="validate" && card.versions[0].parameters.lots===3){
                 card.versions[0].status="DRAFT"
-                return queueMicrotask(()=>deliver(cmd,{ok:false,status:422,data:{code:"CODE_DEFECT",message:"Ошибка кода",details:{repairable:true}}}))
+                return queueMicrotask(()=>deliver(cmd,{ok:false,status:422,data:{code:"CODE_DEFECT",message:"Ошибка кода",details:{}}}))
               }
               if(cmd.action==="ask")return queueMicrotask(()=>deliver(cmd,{ok:false,status:503,data:{message:"offline"}}))
               if(cmd.action==="validate")card.versions[0].status="READY"
@@ -887,12 +796,8 @@ def test_agent_parameter_editor():
         assert calls[0]["body"]["parameters"] == {"lots": 2}
         assert calls[1]["body"]["parameters"] == {"lots": 2, "limit_price": "307.15"}
         click(page, "Проверить версию")
-        expect(page.locator("[data-act=repair-code]")).to_be_visible()
+        expect(page.locator("[data-act=start]")).to_have_count(0)
         assert all(x["action"] != "ask" for x in page.evaluate("calls"))
-        click(page, "Исправить с агентом")
-        page.wait_for_function("calls.some(c=>c.action==='ask')")
-        ask = page.evaluate("calls.find(c=>c.action==='ask').body")
-        assert ask["repair"] and ask["mandate_id"] == "m" and ask["version_id"] == "v"
         browser.close()
 
 
@@ -922,7 +827,7 @@ def test_empty_draft_from_general_chat():
             executor:"python",script:"",parameter_schema:[],name:"Пустое поручение",
             versions:[{version:1,id:"v",status:"DRAFT",parameters:{},issues:{},runtime_info:{},state:{},generation_info:{}}]}
           const tools=["search_instruments","create_mandate_draft"].map(name=>({origin:"model",name}))
-          const report={steps:[{http:[200,200],stage:"INTAKE",tools,ms:17}],limits:{},ms:17,
+          const report={steps:[{http:[200,200],stage:"RUNNING",tools,ms:17}],limits:{},ms:17,
             tools:2,tokens:14,model:"Fake",requests:2}
           let cards=[]
           function deliver(command={},reply){
@@ -937,7 +842,7 @@ def test_empty_draft_from_general_chat():
               }
               if(cmd.action==="ask")window.sent=cmd.body
               if(cmd.action==="agent-get")cards=[card]
-              const task={task_id:"t",fixes:0,stage:"INTAKE",result:{}}
+              const task={task_id:"t",fixes:0,stage:"RUNNING",result:{}}
               if(cards.length)Object.assign(task,{stage:"DONE",report,result:{
                 message:"Создан пустой черновик DEMO · ID "+mid,
                 object:{mandate_id:mid,version_id:"v",empty:true,status:"DRAFT"}}})

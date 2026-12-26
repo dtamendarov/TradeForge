@@ -18,7 +18,7 @@ def request(client, command):
         return client.post("/ask", json=body)
     if action == "agent-check":
         return client.post("/agent/check")
-    if action in {"agent-get", "agent-reply", "agent-cancel"}:
+    if action in {"agent-get", "agent-cancel"}:
         path = f"/agent/tasks/{UUID(body['task_id'])}"
         if action == "agent-get":
             return client.get(path)

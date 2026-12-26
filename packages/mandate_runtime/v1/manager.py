@@ -12,12 +12,26 @@ from .execution import policy, preflight
 from .run import STOP, Run, pending
 
 
-def draft_definition(body):
-    if body.script.strip() or body.template_id is not None:
-        return definition(body)
-    # No source means no executable schema, including any inherited template fields.
+def draft_definition(body, *, previous=None):
+    if body.template_id is not None:
+        raise Problem("INVALID_DEFINITION", "Выберите один исполнитель")
+    if body.script.strip():
+        # A schema helps the editor, but a parse error must not discard the source.
+        try:
+            return definition(body)
+        except Problem:
+            # Keep editable inputs while correcting incomplete source.
+            if previous is not None:
+                return body.model_copy(
+                    update={
+                        "parameter_schema": previous.parameter_schema,
+                        "state_schema": {},
+                        "subscription_schema": [],
+                    }
+                )
+    # Incomplete code must not inherit an executable schema.
     return body.model_copy(
-        update={"script": "", "parameter_schema": [], "state_schema": {}, "subscription_schema": []}
+        update={"parameter_schema": [], "state_schema": {}, "subscription_schema": []}
     )
 
 
@@ -62,7 +76,7 @@ class Manager:
         m = e._get(mid)
         if m.key in self.preparing:
             raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
-        body = draft_definition(m.definition().model_copy(update=patch))
+        body = draft_definition(m.definition().model_copy(update=patch), previous=m)
         if body.executor != "python" or body.account_id != m.account_id and hasattr(e, "adapter"):
             raise Problem("INVALID_DEFINITION", "Создайте копию")
         Engine.edit(e, mid, revision, body.model_dump())
@@ -89,6 +103,7 @@ class Manager:
                     "Добавьте код Python-поручения через «Редактировать определение».",
                     {"script": "Добавьте класс Mandate"},
                 )
+            definition(m.definition())
             values = m.checked(v.parameters, True)
             if inspect_source and "validation" in v.generation_info:
                 inspect_source(m, v, e.sdk.get_capabilities())

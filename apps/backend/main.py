@@ -1,4 +1,3 @@
-import asyncio
 import os
 import tomllib
 from contextlib import asynccontextmanager
@@ -12,7 +11,6 @@ from adapters.mock import ACCOUNTS, DEMO, MockAdapter
 from adapters.mock.testing import Scenario
 from adapters.t_invest import ENDPOINTS, TInvest, Transport
 from apps.backend.account import register_account
-from apps.backend.agent import register_agent
 from apps.backend.broker import Broker, register_broker
 from apps.backend.lab import simulate
 from apps.backend.mandates import register_mandates
@@ -30,9 +28,6 @@ ADAPTERS = {"mock": MockAdapter}
 @asynccontextmanager
 async def lifespan(app):
     broker = app.state.broker
-    service = app.state.agent
-    if service.provider.status == "CHECKING":
-        service.probe = asyncio.create_task(service.provider.check())
     done = Event()
 
     def worker():
@@ -55,11 +50,6 @@ async def lifespan(app):
         yield
     finally:
         done.set()
-        service.reset()
-        if service.probe:
-            service.probe.cancel()
-            await asyncio.gather(service.probe, return_exceptions=True)
-        await service.provider.close()
         try:
             broker.close("RESTART")
         finally:
@@ -70,10 +60,6 @@ async def lifespan(app):
 
 
 def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> FastAPI:
-    if mode := os.getenv("TF_INTAKE_LAB"):
-        from apps.backend.intake_lab import create_lab
-
-        return create_lab(mode)
     if adapter is None:
         name = os.getenv("BROKER_ADAPTER", "mock")
         if name not in ADAPTERS:
@@ -105,5 +91,5 @@ def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> 
     register_market(app, app.state.broker)
     register_broker(app, app.state.broker)
     register_mandates(app, app.state.broker)
-    register_agent(app, app.state.broker, partial(simulate, Scenario, ACCOUNTS[0], DEMO))
+    app.state.simulate = partial(simulate, Scenario, ACCOUNTS[0], DEMO)
     return app

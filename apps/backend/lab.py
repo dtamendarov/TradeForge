@@ -5,9 +5,10 @@ from datetime import timedelta
 from decimal import Decimal
 from threading import RLock
 from types import SimpleNamespace
+from typing import Literal
 
-from packages.agent.context import Failure
-from packages.agent.diagnostics import diagnostic
+from pydantic import BaseModel, ConfigDict, JsonValue, PositiveInt
+
 from packages.domain.mandates import Definition, Problem, Status
 from packages.domain.trading import Candle
 from packages.mandate_engine import Engine
@@ -18,7 +19,24 @@ from packages.mandate_runtime.v1.contract import LIFE, WORK
 from packages.mandate_runtime.v1.manager import Manager
 from packages.trading_sdk import TradingSDK
 
+from .checks import Failure, check_fields, static_check
+from .diagnostics import diagnostic
 from .market import Demand
+
+
+class Candidate(BaseModel):
+    title: str
+    description: str
+    source: str
+    parameters: dict[str, JsonValue]
+
+
+class Order(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    side: Literal["BUY", "SELL"]
+    lots: PositiveInt | None = None
+    order_type: Literal["MARKET", "LIMIT"]
+    limit_price: str | None = None
 
 
 class Feed:
@@ -230,27 +248,6 @@ def accumulation():
     ]
 
 
-def scenario(request, answers):
-    """Select open checks before generation. Uncovered conditions keep the version in draft."""
-    import re
-
-    text = " ".join([request, *(a["text"] for a in answers)]).lower().replace(",", ".")
-    if all(
-        re.search(s, text)
-        for s in (r"0\.5\s*%", r"1\s*%", r"10\s?000", "докуп", "стоп", "исполн", "час", "локаль")
-    ):
-        return "accumulation", accumulation(), {"initial": "309", "units": 30}
-    if all(
-        re.search(s, text) for s in ("пересеч", "снизу", "лимит", "покуп|купи", "один лот|1 лот")
-    ):
-        values = set(re.findall(r"(?<!\d)\d+(?:\.\d+)?", text)) - {"1"}
-        if len(values) == 1:
-            level = Decimal(values.pop())
-            if Decimal("0.02") <= level <= 10000 and level == level.quantize(Decimal("0.01")):
-                return "crossing", crossing(level), {"initial": str(level - Decimal("0.01"))}
-    return "smoke", [("timer", 1, None), ("price", "120", None)], {}
-
-
 def single_order(order, lot):
     """Exercise the model's declared order in isolation, including duplicate ticks and fill."""
     price = Decimal(order.limit_price or "118")
@@ -266,24 +263,7 @@ def single_order(order, lot):
     return steps, {"initial": str(price), "units": units if sell else 0}, 0 if sell else units
 
 
-def simulate_order(lab, candidate, order, lot, *, preview=False):
-    if preview:
-        # Never pass the preview copy to storage or the model.
-        from packages.mandate_runtime.v1.contract import parse
-
-        schema = parse(candidate.source)["parameters"]
-        values = candidate.parameters.copy()
-        if "lots" not in values:
-            values["lots"] = max(1, int(schema["lots"].get("minimum") or 1))
-        if order.order_type == "LIMIT" and "limit_price" not in values:
-            price = schema["limit_price"]
-            floor = Decimal(price.get("minimum") or "0.01")
-            cap = Decimal(price.get("maximum") or "118")
-            values["limit_price"] = format(max(floor, min(cap, Decimal(118))), "f")
-        candidate = candidate.model_copy(update={"parameters": values})
-        order = order.model_copy(
-            update={k: values[k] for k in ("lots", "limit_price") if k in values}
-        )
+def simulate_order(lab, candidate, order, lot):
     steps, options, units = single_order(order, lot)
     trace = lab(candidate, steps, lot=lot, **options)
     last = trace[-1]
@@ -323,11 +303,6 @@ def draft_errors(mandate, stage):
 
 
 def inspect_draft(mandate, version, caps):
-    from packages.agent.checks import static_check
-    from packages.agent.contracts import Order
-
-    from .planning import check_fields
-
     reads = set()
     with draft_errors(mandate, "static"):
         static_check(
@@ -342,15 +317,12 @@ def inspect_draft(mandate, version, caps):
 
 def validate_draft(lab, mandate, version, values):
     """Replay the edited parameters in a disposable worker without contacting the model."""
-    from packages.agent.contracts import Candidate, Order
 
     validation = version.generation_info["validation"]
     lot = validation["lot_size"]
     candidate = Candidate(
-        kind="CANDIDATE",
         title=mandate.name,
         description=mandate.description,
-        message="Проверка версии",
         source=mandate.script,
         parameters=values,
     )
@@ -361,10 +333,12 @@ def validate_draft(lab, mandate, version, values):
             simulate_order(lab, candidate, order, lot)
         else:
             import json
+            from hashlib import sha256
 
-            from packages.agent.context import digest
-
-            if validation.get("values_hash") != digest(json.dumps(values, sort_keys=True)):
+            if (
+                validation.get("values_hash")
+                != sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+            ):
                 raise Problem(
                     "INVALID_PARAMETERS",
                     "Для этих параметров нет проверенного сценария поведения. Запуск заблокирован.",

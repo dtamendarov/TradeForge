@@ -15,8 +15,13 @@ from packages.mandate_runtime.v1.contract import LIFE, WORK, parse
 from packages.mandate_runtime.v1.run import READ, WRITE
 from packages.trading_sdk import Session
 
-from .context import ROOT, Failure
 from .diagnostics import location, symbols
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Failure(Exception):
+    pass
 
 
 def signatures():
@@ -205,3 +210,30 @@ class Context:
             return result["version"]
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise Failure("ANALYSIS_UNAVAILABLE") from exc
+
+
+def check_fields(body, order, reads):
+    """Match required inputs against the compiler's symbol reads."""
+    fields = {p.key: p for p in body.parameter_schema}
+    required = {p.key: p.type for p in fields.values() if p.required}
+    if order:
+        if any(p.default is not None for p in fields.values()):
+            raise Problem("INVALID_DEFINITION", "Не задавайте default в схеме разовой заявки.")
+        required["lots"] = "integer"
+        if order.order_type == "LIMIT":
+            required["limit_price"] = "decimal"
+        elif "limit_price" in fields:
+            raise Problem("INVALID_DEFINITION", "Рыночной заявке не нужна лимитная цена.")
+    for key, kind in required.items():
+        field = fields.get(key)
+        if (
+            not field
+            or not field.required
+            or field.default is not None
+            or field.type != kind
+            or key not in reads
+        ):
+            raise Problem(
+                "INVALID_DEFINITION",
+                f"Объявите обязательное поле {key} ({kind}) без default и прочтите context.parameters['{key}'].",
+            )

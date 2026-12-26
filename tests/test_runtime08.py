@@ -833,9 +833,8 @@ def test_ydex_unknown_stop(lab):
 
 
 def test_agent_lab(lab):
-    from apps.backend.lab import crossing, simulate
-    from packages.agent.checks import static_check
-    from packages.agent.contracts import Candidate
+    from apps.backend.checks import static_check
+    from apps.backend.lab import Candidate, crossing, simulate
 
     source = """from tradeforge import Mandate
 from decimal import Decimal
@@ -849,10 +848,8 @@ class Cross(Mandate):
             c.state["sent"]=True
 """
     candidate = Candidate(
-        kind="CANDIDATE",
         title="test",
         description="test",
-        message="test",
         source=source,
         parameters={},
     )
@@ -874,14 +871,11 @@ class Cross(Mandate):
 
 
 def test_agent_complex(lab):
-    from apps.backend.lab import accumulation, simulate
-    from packages.agent.contracts import Candidate
+    from apps.backend.lab import Candidate, accumulation, simulate
 
     candidate = Candidate(
-        kind="CANDIDATE",
         title="test",
         description="test",
-        message="test",
         source=Path("examples/accumulate.py").read_text(),
         parameters={},
     )
@@ -897,225 +891,6 @@ def test_agent_complex(lab):
     )
     assert trace[5]["units"] == 90
     assert trace[-1]["units"] == 30
-
-
-def test_agent_dialog(lab):
-    from functools import partial
-    from time import sleep
-
-    from fastapi.testclient import TestClient
-    from test_provider09 import Fake, call, platform, result
-
-    app = create_app()
-    service = app.state.agent
-    fake = Fake()
-    service.provider = platform(fake)
-    service.lab = partial(service.lab, connect=lab[2].connect)
-    app.state.engine.python.connect = lab[2].connect
-    source = Path("examples/accumulate.py").read_text()
-
-    def candidate(code):
-        return result(
-            "CANDIDATE",
-            title="DEMO",
-            description="Наращивание",
-            source=code,
-            parameters={},
-            instrument_id=DEMO,
-            lot_size=10,
-            facts=["fact-1", "fact-2"],
-        )
-
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        for _ in range(100):
-            if service.provider.status == "READY":
-                break
-            sleep(0.02)
-        fake.answers = [
-            result(
-                "CLARIFY",
-                intent="generate",
-                target="DEMO",
-                missing_fields=["budget", "position_scope"],
-                questions={"budget": "Бюджет?", "position_scope": "Что продать?"},
-            ),
-            result("ROUTE", intent="generate", complex=True),
-            call("get_instrument"),
-            call("get_capabilities"),
-            result(
-                "PLAN",
-                instrument="DEMO",
-                entry="310",
-                actions="Докупка",
-                repetition="0,5% от исполнения",
-                exit_rule="1% ниже максимума закрытий",
-                position_scope="Только свои",
-                parameters={"budget": 10000},
-                subscriptions=["PRICE_UPDATED", "CANDLE_CLOSED"],
-                timers=[],
-                examples=["311,55"],
-            ),
-            candidate("class Invalid("),
-            candidate(source),
-        ]
-        body = {
-            "text": "При росте на 0,5% докупай, при стопе продай все",
-            "request_id": str(uuid4()),
-            "account_id": ACCOUNTS[0],
-            "instrument_id": DEMO,
-        }
-        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
-
-        def wait(stage):
-            for _ in range(500):
-                row = client.get(path).json()
-                if row["stage"] == stage:
-                    return row
-                if row["stage"] in ("BLOCKED", "FAILED"):
-                    pytest.fail(str(row))
-                sleep(0.025)
-            pytest.fail(str(row))
-
-        wait("WAITING_INPUT")
-        client.post(
-            path + "/reply",
-            json={
-                "action": "answer",
-                "text": "10 000 на покупку от исполнения, только свои, локальный стоп 1% от часовых закрытий, старт 310, без лимита, один шаг при скачке, выход рыночный",
-                "revision": 1,
-                "request_id": str(uuid4()),
-            },
-        )
-        approved = wait("WAITING_PLAN_APPROVAL")["result"]
-        assert approved["exit_scope"] == "mandate"
-        assert "execution" not in approved["parameters"]
-        assert client.get("/api/v1/mandates").json() == []
-        client.post(
-            path + "/reply", json={"action": "approve", "revision": 2, "request_id": str(uuid4())}
-        )
-        done = wait("DONE")
-        assert [x["stage"] for x in done["report"]["steps"] if x["http"]] == [
-            "INTAKE",
-            "INTAKE",
-            "PLANNING",
-            "GENERATING",
-            "REPAIRING",
-        ]
-        assert done["fixes"] == 1 and done["result"]["object"]["status"] == "READY"
-        assert client.post("/ask", json=body).json() == done
-        cards = client.get("/api/v1/mandates").json()
-        assert len(cards) == 1 and cards[0]["active_version_id"] is None
-        assert cards[0]["versions"][0]["generation_info"]["exit_scope"] == "mandate"
-        assert not app.state.engine.sdk.objects(cards[0]["id"])
-
-
-@pytest.mark.parametrize(
-    ("lot_size", "units", "side", "price"),
-    [
-        (1, 1, "BUY", None),
-        (10, 20, "BUY", None),
-        (10, 20, "SELL", None),
-        (10, 20, "SELL", "312.45"),
-    ],
-)
-def test_agent_single_order(lab, lot_size, units, side, price):
-    from functools import partial
-    from time import sleep
-
-    from fastapi.testclient import TestClient
-    from test_provider09 import Fake, call, platform, result
-
-    app = create_app()
-    service = app.state.agent
-    fake = Fake()
-    service.provider = platform(fake)
-    source = (
-        Path("tests/fixtures/market_purchase.py")
-        .read_text()
-        .replace('side="BUY"', f'side="{side}"')
-    )
-    parameters = {"lots": units // lot_size}
-    if price:
-        from test_provider09 import limit_source
-
-        source = limit_source().replace('side="BUY"', f'side="{side}"')
-        parameters["limit_price"] = price
-    service.lab = partial(service.lab, connect=lab[2].connect)
-    app.state.engine.python.connect = lab[2].connect
-    adapter = app.state.engine.sdk._adapter
-    adapter._units[ACCOUNTS[0], DEMO] = units if side == "SELL" else 0
-    adapter._instruments[DEMO] = adapter._instruments[DEMO].model_copy(
-        update={"name": "Яндекс", "ticker": "YDEX", "lot_size": lot_size}
-    )
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        for _ in range(100):
-            if service.provider.status == "READY":
-                break
-            sleep(0.02)
-        fake.answers = [
-            call("search_instruments", query="Яндекс" if units == 1 else "YDEX"),
-            result("ROUTE", intent="generate", complex=False, instrument_id=DEMO),
-            call("get_instrument"),
-            call("get_capabilities"),
-            result(
-                "CANDIDATE",
-                title="YDEX",
-                description="Разовое поручение",
-                source=source,
-                parameters={k: v for k, v in parameters.items() if k != "lots"},
-                shares=units,
-                instrument_id=DEMO,
-                lot_size=lot_size,
-                order={
-                    "side": side,
-                    "order_type": "LIMIT" if price else "MARKET",
-                    "limit_price": price,
-                },
-                facts=["fact-2", "fact-3"],
-            ),
-        ]
-        body = {
-            "text": "Сделай поручение на покупку 1 акции Яндекс по рыночной цене"
-            if units == 1
-            else (
-                "Купи 20 акций YDEX по рыночной цене"
-                if side == "BUY"
-                else "Продай 20 акций YDEX по 312,45 руб."
-                if price
-                else "Продай по рынку 20 акций YDEX"
-            ),
-            "request_id": str(uuid4()),
-            "account_id": ACCOUNTS[0],
-        }
-        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
-        for _ in range(500):
-            row = client.get(path).json()
-            if row["stage"] in ("DONE", "BLOCKED", "FAILED", "WAITING_INPUT"):
-                break
-            sleep(0.025)
-        assert row["stage"] == "DONE", str(row["result"])
-        obj = row["result"]["object"]
-        assert obj["status"] == "READY" and obj["parameters"] == parameters, row
-        assert f"{units} шт." in row["result"]["message"]
-        assert "YDEX" in obj["name"]
-        assert not adapter._orders
-        assert client.post("/ask", json=body).json()["result"]["object"] == obj
-        cards = client.get("/api/v1/mandates").json()
-        assert len(cards) == 1
-        assert cards[0]["script"].strip() == source.strip()
-        info = cards[0]["versions"][0]["generation_info"]
-        assert set(info["model_facts"]) == {"get_instrument", "get_capabilities"}
-        tools = [tool for step in row["report"]["steps"] for tool in step["tools"]]
-        assert all(
-            t["origin"] == "backend"
-            for step in row["report"]["steps"]
-            if step["stage"] == "VALIDATING"
-            for t in step["tools"]
-        )
-        for origin in ("model", "backend"):
-            assert {"get_instrument", "get_capabilities"} <= {
-                t["name"] for t in tools if t["origin"] == origin
-            }
 
 
 def test_protected_script_cannot_sell_existing_position(lab):
@@ -1148,167 +923,19 @@ def test_protected_script_cannot_sell_existing_position(lab):
     assert not b._orders
 
 
-def test_agent_draft_revalidation(lab):
-    from functools import partial
-    from time import sleep
+def limit_source():
+    from pathlib import Path
 
-    from fastapi.testclient import TestClient
-    from test_provider09 import Fake, generate_limit, platform
-
-    app = create_app()
-    provider = Fake()
-    svc = app.state.agent
-    svc.provider = platform(provider)
-    simulate = partial(svc.lab, connect=lab[2].connect)
-    attempts = []
-
-    def record(candidate, *args, **kwargs):
-        attempts.append(candidate.parameters.copy())
-        return simulate(candidate, *args, **kwargs)
-
-    svc.lab = record
-    app.state.engine.python.connect = lab[2].connect
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        for _ in range(100):
-            if svc.provider.status == "READY":
-                break
-            sleep(0.02)
-        row = generate_limit(client, provider, "Сформируй поручение на лимитную покупку", {})
-        assert row["stage"] == "DONE", row
-        obj = row["result"]["object"]
-        assert obj["status"] == "DRAFT" and attempts == [{"lots": 1, "limit_price": "118"}]
-        url = f"/api/v1/mandates/{obj['mandate_id']}"
-        version = url + "/versions/" + obj["version_id"]
-        calls = len(provider.bodies)
-
-        def update(**values):
-            rev = client.get(url).json()["revision"]
-            draft = client.patch(version, json={"revision": rev, "parameters": values}).json()
-            assert draft["versions"][0]["status"] == "DRAFT"
-            assert not draft["versions"][0]["runtime_info"]
-            return draft["revision"]
-
-        for values in (
-            {"lots": 1},
-            {"lots": 2, "limit_price": "310.001"},
-            {"lots": 1000, "limit_price": "310"},
-        ):
-            revision = update(**values)
-            assert (
-                client.post(version + "/validate", json={"revision": revision}).status_code == 422
-            )
-            assert len(attempts) == 1
-        old = None
-        for lots, price in ((1, "310"), (2, "300.05")):
-            values = {"lots": lots, "limit_price": price}
-            revision = update(**values)
-            if old:
-                assert (
-                    client.post(
-                        version + "/start", json={"revision": revision, "confirmation": old}
-                    ).status_code
-                    == 409
-                )
-            result = client.post(version + "/validate", json={"revision": revision})
-            assert result.status_code == 200, result.text
-            card = result.json()
-            v = card["versions"][0]
-            assert v["status"] == "READY" and attempts[-1] == values
-            assert (
-                client.post(version + "/start", json={"revision": card["revision"]}).status_code
-                == 409
-            )
-            assert old != v["runtime_info"]["confirmation"]
-            old = v["runtime_info"]["confirmation"]
-        assert len(attempts) == 3 and len(provider.bodies) == calls
-        assert not app.state.engine.sdk._adapter._orders
-
-
-def test_agent_explicit_repair(lab):
-    from functools import partial
-    from time import sleep
-
-    from fastapi.testclient import TestClient
-    from test_provider09 import (
-        Fake,
-        call,
-        generated,
-        limit_source,
-        platform,
-        request_body,
-        result,
-        wait,
+    source = Path("tests/fixtures/market_purchase.py").read_text()
+    return "from decimal import Decimal\n" + source.replace(
+        "parameters = {",
+        'parameters = {"limit_price":{"type":"decimal","name":"Лимитная цена","unit":"₽"},',
+    ).replace(
+        'order_type="MARKET"', 'order_type="LIMIT",limit_price=Decimal(c.parameters["limit_price"])'
     )
-
-    app = create_app()
-    provider = Fake()
-    svc = app.state.agent
-    svc.provider = platform(provider)
-    svc.lab = partial(svc.lab, connect=lab[2].connect)
-    app.state.engine.python.connect = lab[2].connect
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        for _ in range(100):
-            if svc.provider.status == "READY":
-                break
-            sleep(0.02)
-        order = {"side": "BUY", "order_type": "LIMIT"}
-        bad = limit_source().replace(
-            'lots=c.parameters["lots"]', 'lots=min(1,c.parameters["lots"])'
-        )
-        provider.answers = [
-            result("ROUTE", intent="generate", complex=False),
-            call("get_instrument"),
-            call("get_capabilities"),
-            generated(source=bad, order=order, parameters={}),
-        ]
-
-        def ask(body):
-            response = client.post("/ask", json=body)
-            return wait(client, "/agent/tasks/" + response.json()["task_id"])
-
-        row = ask(request_body("Подготовь лимитную покупку"))
-        assert row["stage"] == "DONE", row
-        obj = row["result"]["object"]
-        url = f"/api/v1/mandates/{obj['mandate_id']}"
-        version = url + "/versions/" + obj["version_id"]
-        params = {"lots": 2, "limit_price": "310"}
-        original = client.patch(
-            version, json={"revision": client.get(url).json()["revision"], "parameters": params}
-        ).json()
-        rev = original["revision"]
-        repair = request_body(
-            "Исправь код",
-            repair=True,
-            mandate_id=obj["mandate_id"],
-            version_id=obj["version_id"],
-            revision=rev,
-        )
-        assert client.post("/ask", json=repair).status_code == 409
-        calls = len(provider.bodies)
-        error = client.post(version + "/validate", json={"revision": rev})
-        assert error.status_code == 422 and error.json()["code"] == "CODE_DEFECT", error.text
-        assert error.json()["details"]["repairable"] and len(provider.bodies) == calls
-        assert (
-            client.post("/ask", json=repair, headers={"X-Agent-Session": "other"}).status_code
-            == 409
-        )
-        provider.answers = [
-            call("get_instrument"),
-            call("get_capabilities"),
-            generated(source=limit_source(), parameters=params | {"lots": 1}, order=order),
-            generated(source=limit_source(), parameters=params, order=order),
-        ]
-        fixed = ask(repair)
-        assert fixed["stage"] == "DONE" and fixed["fixes"] == 2, fixed
-        copy = fixed["result"]["object"]
-        assert copy["status"] == "READY" and copy["parameters"] == params
-        assert copy["mandate_id"] != obj["mandate_id"]
-        assert client.get(url).json() == original
-        assert not app.state.engine.sdk._adapter._orders
 
 
 def test_runtime_enforces_generated_order(lab):
-    from test_provider09 import limit_source
 
     _b, e, rt = lab
     body = Definition(
@@ -1340,3 +967,82 @@ def test_runtime_enforces_generated_order(lab):
             assert result["status"] == "REJECTED" and not e.sdk.objects(m.id)
     assert result["status"] == "REJECTED"
     assert len(e.sdk.objects(m.id)) == 1 and run.signals == 1
+
+
+def test_saved_draft_revalidation(lab):
+    from functools import partial
+
+    from fastapi.testclient import TestClient
+
+    app = create_app()
+    simulate = partial(app.state.simulate, connect=lab[2].connect)
+    attempts = []
+
+    def record(candidate, *args, **kwargs):
+        attempts.append(candidate.parameters.copy())
+        return simulate(candidate, *args, **kwargs)
+
+    app.state.simulate = record
+    app.state.engine.python.connect = lab[2].connect
+    with TestClient(app) as client:
+        card = app.state.engine.python.create(
+            Definition(
+                executor="python",
+                name="Limit",
+                description="Test",
+                account_id=ACCOUNTS[0],
+                instrument_id=DEMO,
+                instruction="Limit",
+                algorithm="Limit",
+                script=limit_source(),
+            ),
+            {},
+        )
+        vid = card.versions[0].id
+        app.state.engine._get(card.id).find(vid).generation_info = {
+            "validation": {"lot_size": 10, "order": {"side": "BUY", "order_type": "LIMIT"}}
+        }
+        url = f"/api/v1/mandates/{card.id}"
+        version = url + "/versions/" + str(vid)
+
+        def update(**values):
+            rev = client.get(url).json()["revision"]
+            draft = client.patch(version, json={"revision": rev, "parameters": values}).json()
+            assert draft["versions"][0]["status"] == "DRAFT"
+            assert not draft["versions"][0]["runtime_info"]
+            return draft["revision"]
+
+        for values in (
+            {"lots": 1},
+            {"lots": 2, "limit_price": "310.001"},
+            {"lots": 1000, "limit_price": "310"},
+        ):
+            revision = update(**values)
+            assert (
+                client.post(version + "/validate", json={"revision": revision}).status_code == 422
+            )
+            assert not attempts
+        old = None
+        for lots, price in ((1, "310"), (2, "300.05")):
+            values = {"lots": lots, "limit_price": price}
+            revision = update(**values)
+            if old:
+                assert (
+                    client.post(
+                        version + "/start", json={"revision": revision, "confirmation": old}
+                    ).status_code
+                    == 409
+                )
+            result = client.post(version + "/validate", json={"revision": revision})
+            assert result.status_code == 200, result.text
+            card = result.json()
+            v = card["versions"][0]
+            assert v["status"] == "READY" and attempts[-1] == values
+            assert (
+                client.post(version + "/start", json={"revision": card["revision"]}).status_code
+                == 409
+            )
+            assert old != v["runtime_info"]["confirmation"]
+            old = v["runtime_info"]["confirmation"]
+        assert len(attempts) == 2
+        assert not app.state.engine.sdk._adapter._orders

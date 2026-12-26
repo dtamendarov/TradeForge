@@ -434,8 +434,11 @@ def test_empty_python_draft(api):
     assert error["code"] == "INVALID_DEFINITION" and "script" in error["details"]
     command(api, m, "start", expected=409)
     bad = api.patch(url(m), json={"revision": m["revision"], "script": "pass"})
-    assert bad.status_code == 422
-    assert api.get(url(m)).json()["script"] == ""
+    assert bad.status_code == 200
+    m = api.get(url(m)).json()
+    assert m["script"] == "pass" and m["versions"][0]["status"] == "DRAFT"
+    command(api, m, "validate", expected=422)
+    command(api, m, "start", expected=409)
     patch = {"revision": m["revision"], "script": Path("examples/accumulate.py").read_text()}
     edited = api.patch(url(m), json=patch)
     assert edited.status_code == 200, edited.text
@@ -446,3 +449,12 @@ def test_blank_python_source_drops_template_schemas(api):
     m = create(api, executor="python", description="", script="  ", parameters={})
     assert not m["parameter_schema"] and not m["state_schema"] and not m["subscription_schema"]
     assert m["versions"][0]["parameters"] == {}
+
+
+def test_incomplete_source_is_preserved(api):
+    source = "class Набросок(  " + chr(10)
+    m = create(api, executor="python", script=source, parameters={})
+    assert api.get(url(m)).json()["script"] == source
+    assert not m["parameter_schema"]
+    command(api, m, "validate", expected=422)
+    command(api, m, "start", expected=409)

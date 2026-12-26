@@ -842,9 +842,6 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         ? body
         : {
             task_id: current.task_id,
-            ...(action === "agent-reply"
-              ? { revision: current.revision, request_id: crypto.randomUUID() }
-              : {}),
             ...body,
           },
     );
@@ -857,31 +854,22 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const task = (chat.task = reply.data),
       r = task.result;
     const done = ["DONE", "FAILED", "BLOCKED", "CANCELLED"].includes(task.stage);
-    const polling = !done && !task.stage.startsWith("WAITING");
+    const polling = !done;
     let item = chat.messages.find((x) => x.id === task.task_id);
-    if (!item || action === "agent-reply") {
-      if (item) item.id = crypto.randomUUID();
+    if (!item) {
       item = { role: "assistant", id: task.task_id, at: Date.now() };
       chat.messages.push(item);
     }
     chat.active = done ? null : task.task_id;
-    chat.waiting = polling || task.stage === "WAITING_CONFIRMATION";
+    chat.waiting = polling;
     if (done && r.object?.empty) {
       const { m, v } = linked(s, { account: chat.account, mid: r.object.mandate_id, vid: r.object.version_id });
       if (m && v) s.dialogs.bind(chat, m.id, v.id, true);
     }
     item.task = task;
     item.label =
-      "TradeForge Agent · " + (taskStages[task.stage] || task.stage) + " · Исправлений " + task.fixes;
-    item.text = [
-      r.message || r.code,
-      ...Object.values(r.questions || {}).filter((q) => !r.message?.includes(q)),
-      taskDetails(r),
-      r.next_action,
-      r.minimum_amount ? "Минимальная сумма · " + r.minimum_amount : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+      "TradeForge Agent · " + (taskStages[task.stage] || task.stage);
+    item.text = r.message || r.error || r.code || "";
     render();
     if (s.dialogs.current() === chat) scrollLatest(chat);
     if (polling)
@@ -889,7 +877,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         if (chat.seq === seq && chat.active && chat.account === s.account) remoteTask(chat, "agent-get");
       }, 900);
   }
-  async function sendMessage(repair = false) {
+  async function sendMessage() {
     const chat = s.dialogs.current(),
       { m, v } = linked(s, chat);
     if ((!s.demo && !s.remote) || !s.online || chat.waiting || !chat.input.trim()) return;
@@ -914,14 +902,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     scrollLatest(chat);
     $("[name=message]")?.focus();
     if (s.remote) {
-      if (chat.active)
-        return remoteTask(chat, "agent-reply", {
-          action: chat.task.stage === "WAITING_PLAN_APPROVAL" ? "edit" : "answer",
-          text: msg.text,
-        });
       return remoteTask(chat, "ask", {
         text: msg.text,
-        ...(repair ? {repair:true} : {}),
         request_id: msg.id,
         dialog_id: chat.id,
         account_id: chat.account,
@@ -1920,22 +1902,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         chat.inspect = action === "debug-view";
         render();
         return;
-      case "agent-start":
-        s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid).input =
-          "Запусти выбранную версию поручения";
-        return sendMessage();
-      case "agent-edit":
-        $("[name=message]").focus();
-        return notice("Опишите изменения в сообщении");
       case "agent-stop":
         return remoteTask(chat, "agent-cancel");
-      case "agent-approve":
-        return remoteTask(chat, "agent-reply", { action: "approve" });
-      case "agent-confirm":
-        return remoteTask(chat, "agent-reply", {
-          action: "confirm",
-          confirmation: chat.task.result.confirmation,
-        });
       case "agent-check":
         return request("agent-check");
       case "send":
@@ -2097,13 +2065,6 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         return guard(() => mutate("versions", { source_version_id: v.id }, context(s)));
       case "save":
         return save(c);
-      case "repair-code":
-        if (!s.remote || !s.online) return notice("Агент недоступен", true);
-        if (c.b.dirty || !c.b.errors?.repairable) return;
-        s.dialogs.create(m.id, v.id).input = "Исправь код в отдельной копии. Сохрани условия и значения параметров.";
-        s.side = true;
-        if (small()) s.mobile = "rightPane";
-        return sendMessage(true);
       case "validate":
         return save(c, true);
       case "stale":

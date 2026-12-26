@@ -201,25 +201,9 @@ function resultBody(s, msg) {
         html +=
           btn("open-result", "Посмотреть код", "box", attrs + ' data-section="Код"') +
           btn("open-result", "Изменить параметры", "box", attrs);
-        if (r.object.status === "READY") html += btn("agent-start", "Подготовить запуск", "box", attrs);
       }
     }
-    if (r.source)
-      html += "<details><summary>Непроверенный код</summary><pre>" + esc(r.source) + "</pre></details>";
-    if (!live) return html;
-    if (t.stage === "WAITING_PLAN_APPROVAL")
-      html +=
-        btn("agent-approve", "Согласовать логику", "primary") + btn("agent-edit", "Изменить", "box");
-    if (t.stage === "WAITING_CONFIRMATION")
-      html += btn(
-        "agent-confirm",
-        { start: "Запустить", replace: "Заменить", cancel: "Отменить поручение" }[r.card.action],
-        "primary",
-      );
-    return (
-      html +
-      btn("agent-stop", t.stage.startsWith("WAITING") ? "Отказаться" : "Остановить генерацию", "box")
-    );
+    return html + (live ? btn("agent-stop", "Остановить генерацию", "box") : "");
   }
   const enabled = s.demo && !msg.busy && !msg.done;
   const open = m && v ? openButton(m, v) : "";
@@ -355,106 +339,22 @@ function agentPage(s, chat) {
 }
 
 const taskStages = {
-  INTAKE: "Разбираю запрос",
-  WAITING_INPUT: "Нужно уточнение",
-  PLANNING: "Готовлю план",
-  WAITING_PLAN_APPROVAL: "Согласуйте план",
-  GENERATING: "Создаю класс",
-  VALIDATING: "Проверяю код",
-  TESTING: "Проверяю в Mock",
-  REPAIRING: "Исправляю код",
-  SAVING: "Сохраняю",
+  RUNNING: "Обрабатываю запрос",
   DONE: "Готово",
   CANCELLED: "Остановлено",
   BLOCKED: "Выполнение заблокировано",
   FAILED: "Ошибка",
-  WAITING_CONFIRMATION: "Требуется подтверждение",
-  MODIFYING: "Сравниваю параметры",
-  PROPOSING: "Готовлю подтверждение",
-  EXPLAINING: "Проверяю факты",
 };
-function taskDetails(r) {
-  if (r.object?.empty) return "";
-  const labels = {
-    instrument: "Инструмент",
-    entry: "Вход",
-    actions: "Действия",
-    repetition: "Повторение",
-    exit_rule: "Выход",
-    position_scope: "Позиция",
-    parameters: "Параметры",
-    subscriptions: "Подписки",
-    timers: "Таймеры",
-    examples: "Примеры",
-    environment: "Среда",
-    account: "Счёт",
-    ticker: "Инструмент",
-    name: "Поручение",
-    version: "Версия",
-    source: "Останавливаемая версия",
-    warning: "Важно",
-    orders: "Заявки",
-    status: "Статус",
-    old: "Было",
-    new: "Стало",
-    detail: "Диагностика",
-    code: "Код",
-    action: "Действие",
-    start: "Запуск",
-    replace: "Замена",
-    cancel: "Отмена",
-    lots: "Лоты",
-    minimum_amount: "Минимальная сумма",
-  };
-  function describe(x) {
-    if (x === null || x === undefined) return "";
-    if (Array.isArray(x)) return x.map(describe).join(", ") || "нет";
-    if (typeof x !== "object") return labels[x] || statuses[x] || String(x);
-    return Object.entries(x)
-      .filter(
-        ([k, v]) =>
-          v != null &&
-          ![
-            "id",
-            "mid",
-            "vid",
-            "mandate_id",
-            "version_id",
-            "revision",
-            "fingerprint",
-            "kind",
-            "message",
-            "fields",
-          ].includes(k),
-      )
-      .map(([k, v]) => (labels[k] || k) + " · " + describe(v))
-      .join("\n");
-  }
-  return describe(r.kind === "PLAN" ? r : r.card || r.diagnostic || r.diff || r.object);
-}
-
 function agentReport(task) {
   const r = task.report;
   if (!r) return "";
   const number = (n) => n.toLocaleString("ru-RU");
   const seconds = (ms) => number(ms / 1000) + " с";
   const limits = { requests: "Запросы", tools: "Инструменты", tokens: "Токены", time: "Время" };
-  const outcomes = {
-    EMPTY_DRAFT: "Пустой черновик",
-    ROUTE: "Выбран маршрут",
-    CLARIFY: "Запрошено уточнение",
-    CANDIDATE: "Получен код",
-    PLAN: "Подготовлен план",
-    ANSWER: "Получен ответ",
-    ACTION_PROPOSAL: "Предложено действие",
-    PARAMETER_CHANGE: "Предложены изменения",
-    BLOCKED: "Выполнение заблокировано",
-    UNSUPPORTED: "Операция недоступна",
-  };
   const modelCalls = r.steps.flatMap((step) => step.tools).filter((t) => t.origin === "model").length;
   const rows = r.steps.map((step) => {
     const details = [
-      step.outcome && (outcomes[step.outcome] || step.outcome),
+      step.outcome,
       step.http.length && step.http.map((n) => (n ? "HTTP " + n : "Ошибка соединения")).join(", "),
       step.input != null && `Токены · вход ${number(step.input)} · выход ${number(step.output)}`,
       ...step.tools.map((t) => (t.origin === "model" ? "Модель" : "Backend") + " · " + t.name),
@@ -470,7 +370,7 @@ function agentReport(task) {
   return `<details class="agent-report">
     <summary>Отчёт агента · ${seconds(r.ms)}</summary>
     <div>${esc(r.model)} · ${esc(taskStages[task.stage] || task.stage)}</div>
-    <div>Запросов к модели · ${r.requests} · Исправлений · ${task.fixes}</div>
+    <div>Запросов к модели · ${r.requests}</div>
     <div>Вызовы инструментов · модель ${modelCalls} · Backend ${r.tools - modelCalls}</div>
     <div>Токены · ${r.partial && !r.tokens ? "нет данных" : number(r.tokens) + (r.partial ? " (неполные данные)" : "")}</div>
     <div>${esc(ceiling)}</div>

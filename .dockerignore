@@ -17,6 +17,3 @@
 !docs/trading-sdk-07.md
 !infrastructure/analysis/package*.json
 !examples/observer.py
-!docs/lifecycle-day/sandbox.json
-!docs/lifecycle-day/audit14/releases/*.json
-!docs/lifecycle-day/eval-intake-v1.csv

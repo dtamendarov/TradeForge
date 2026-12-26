@@ -15,7 +15,6 @@ from adapters.mock import ACCOUNTS, DEMO
 from adapters.t_invest import TInvest
 from adapters.t_invest.passport import passport
 from apps.backend.main import create_app
-from apps.backend.planning import constraints
 from packages.domain import SDKError
 from packages.domain.mandates import Problem
 from packages.mandate_runtime.v1.execution import Window, evaluate, flush, policy, preflight
@@ -179,16 +178,7 @@ def test_limits_for_risk():
     assert not b._orders
 
 
-def test_constraints():
-    text = "Докупай, затем продай всё"
-    assert constraints(text, [], 100) is None
-    reply = [{"text": "На счёте", "questions": {"missing_fields": ["position_scope"]}}]
-    assert constraints(text, reply, 100)["scope"] == "account"
-    assert constraints("Продай всё купленное этим поручением", [], 100)["scope"] == "mandate"
-    assert constraints("Купи 5", [], 100)["lots"] == 5
-    assert constraints("Купи", [], 0) == "quantity"
-    with pytest.raises(Problem):
-        constraints("Купи только в основную сессию", [], 0)
+def test_interval_limits():
     for n in [4, 5, 3600, 3601]:
         raw = {
             "side": "BUY",
@@ -313,70 +303,6 @@ def test_recheck_at_trigger():
     assert len(b._orders) == 1
 
 
-def test_no_probe_and_stage_tools():
-    from contextlib import nullcontext
-
-    from pydantic_ai.models import ModelRequestParameters
-    from pydantic_ai.models.test import TestModel
-    from pydantic_ai.tools import ToolDefinition
-
-    from apps.backend.agent_access import Access
-    from apps.backend.tool_filter import StageModel
-    from packages.agent.context import Failure
-
-    w = Exchange()
-    a = TInvest(True, "fixture", w.connect)
-    a.load_accounts()
-    sdk = TradingSDK(a)
-    x = Access.__new__(Access)
-    x.account = A
-    x.iid = UID
-    x.allowed = {UID}
-    x.engine = NS(sdk=sdk)
-    x.scope = lambda: nullcontext((x.engine, None, None))
-    x.broker = NS(live=x.engine)
-    x.engine.adapter = a
-    assert x.read("get_instrument", "", None)["data"]["lot_size"] == 10
-    a.get_last_price = None
-    with pytest.raises(Failure):
-        x.read("get_last_price", "", None, "plan")
-    for name in (
-        "place_order",
-        "cancel_order",
-        "replace_order",
-        "place_stop_order",
-        "cancel_stop_order",
-    ):
-        with pytest.raises(Failure):
-            x.read(name, "проверь пробной заявкой", None, "plan")
-    model = x.filtered_provider(NS(model=TestModel()), "plan").model
-    assert isinstance(model, StageModel)
-    params = ModelRequestParameters(
-        function_tools=[
-            ToolDefinition(name=n) for n in ("get_last_price", "get_instrument", "place_order")
-        ]
-    )
-    for stage in ("plan", "generate", "fix"):
-        model = x.filtered_provider(NS(model=TestModel()), stage).model
-        assert [t.name for t in model.filter_tools(params).function_tools] == ["get_instrument"]
-        assert x.read("get_instrument", "", None, stage)["data"]["instrument_id"] == UID
-        assert x.read("get_capabilities", "", None, stage)["data"]["order_types"]
-        with pytest.raises(Failure):
-            x.read("place_order", "", None, stage)
-    names = {"search_instruments", "create_mandate_draft"}
-    params = ModelRequestParameters(function_tools=[ToolDefinition(name=n) for n in names])
-    intake = x.filtered_provider(NS(model=TestModel()), "intake").model
-    assert {t.name for t in intake.filter_tools(params).function_tools} == names
-    assert "create_mandate_draft" not in model.allowed
-    a.search = None
-    assert (
-        not x.filtered_provider(NS(model=TestModel()), "intake")
-        .model.filter_tools(params)
-        .function_tools
-    )
-    assert all(n.startswith("Get") for n, _ in w.requests)
-
-
 def test_rate_and_stale_passport():
     w = Exchange()
     a = TInvest(True, "fixture", w.connect)
@@ -497,110 +423,3 @@ class Example(Mandate):
     )
     assert trace[-1]["status"] == "COMPLETED"
     assert len(trace[-1]["orders"]) == 2
-
-
-def test_agent_scope_and_quantity():
-    from test_provider09 import Fake, platform, request_body, result, wait
-
-    b, _, _ = account()
-    app = create_app(b)
-    fake = Fake()
-    app.state.agent.provider = platform(fake, mode="agent_v3")
-    with TestClient(app, headers={"X-Agent-Session": "local"}) as c:
-        from time import sleep
-
-        for _ in range(100):
-            if c.get("/agent/status").json()["status"] == "READY":
-                break
-            sleep(0.01)
-        for text, field in [("Докупай, затем продай всё", "position_scope"), ("Купи", "quantity")]:
-            fake.answers = [
-                result(
-                    "CLARIFY",
-                    intent="generate",
-                    target=None,
-                    missing_fields=[field],
-                    questions={field: "Уточнение модели"},
-                )
-            ]
-            req = c.post("/ask", json=request_body(text))
-            row = wait(c, "/agent/tasks/" + req.json()["task_id"])
-            assert row["stage"] == "WAITING_INPUT"
-            assert row["result"]["missing_fields"] == [field]
-            assert row["result"]["questions"][field] == "Уточнение модели"
-        assert not b._orders and not c.get("/api/v1/mandates").json()
-
-
-def test_protective_exit_is_not_a_standalone_sale():
-    from apps.backend.planning import check_plan
-
-    request = "Покупай на росте, по защитному стопу продай всё"
-    assert constraints(request, [], 80) is None
-    reply = [{"text": "Только свои", "questions": {"missing_fields": ["position_scope"]}}]
-    required = constraints(request, reply, 80)
-    assert required == {"exit_scope": "mandate"}
-    assert check_plan(None, required, position_scope="Купленные этим поручением") is None
-    with pytest.raises(Problem):
-        check_plan(None, required, position_scope="Весь счёт")
-    with pytest.raises(Problem):
-        check_plan({"side": "SELL", "scope": "mandate"}, required, position_scope="Только свои")
-    for standalone in (
-        "Продай всё купленное этим поручением",
-        "При стопе продай всё по цене покупки",
-        "Купи 5 лотов, затем продай всё",
-    ):
-        with pytest.raises(Problem):
-            check_plan(None, constraints(standalone, reply, 80), position_scope="Только свои")
-    with pytest.raises(Problem):
-        constraints("Купи 5 лотов, затем продай всё со стопом", reply, 80)
-
-
-def test_limit_price_must_match_before_approval_or_simulation():
-    from apps.backend.planning import check_plan, verify_order
-    from packages.agent.contracts import Order
-
-    required = constraints("Продай 2 лота по 312,45 руб.", [], 100, 10)
-    instrument = {"price_step": "0.05", "can_sell": True, "limit_available": True}
-    caps = {"sides": ["SELL"], "order_types": ["LIMIT"]}
-    order = Order(side="SELL", lots=2, order_type="LIMIT", limit_price="312.450")
-    verify_order(order, required, instrument, caps)
-    check_plan({**order.model_dump(), "repeats": 1}, required)
-    for price in ("312.40", "312.46"):
-        wrong = order.model_copy(update={"limit_price": price})
-        with pytest.raises(Problem):
-            verify_order(wrong, required, instrument, caps)
-        with pytest.raises(Problem):
-            check_plan({**wrong.model_dump(), "repeats": 1}, required)
-    with pytest.raises(Problem):
-        verify_order(order, required, instrument, {**caps, "sides": ["BUY"]})
-
-
-@pytest.mark.parametrize("volume", ["-2", "−2", "минус два", "- 2", "2,5"])
-def test_negative_or_fractional_lots(volume):
-    with pytest.raises(Problem, match="объём|количество"):
-        constraints(f"Купи {volume} лота YDEX по рынку", [], 0)
-
-
-def test_trigger_without_volume_and_answer_side():
-    from apps.backend.planning import verify_order
-    from packages.agent.contracts import Order
-
-    required = constraints("Когда цена достигнет 310, купи по рынку", [], 0)
-    assert required["conditional"]
-    with pytest.raises(Problem):
-        verify_order(Order(side="BUY", order_type="MARKET"), required, {}, {})
-    assert constraints("Выставь по рынку заявку на 1 лот", [{"text": "Купить"}], 0) == {
-        "side": "BUY",
-        "lots": 1,
-        "order_type": "MARKET",
-        "repeats": 1,
-    }
-
-
-def test_volume_correction_keeps_trigger_and_price():
-    answer = [{"questions": {"missing_fields": ["quantity"]}, "text": "исправь на 20 акций"}]
-    required = constraints(
-        "Когда цена достигнет 310, купи 5 лотов лимитной заявкой по 305", answer, 0, 10
-    )
-    assert required["conditional"] and required["lots"] == 2 and required["limit_price"] == "305"
-    assert constraints("Купи по 305", [{"text": "в акциях"}], 0, 10).get("lots") is None

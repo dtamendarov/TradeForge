@@ -9,7 +9,7 @@ from time import monotonic
 import httpx
 from pydantic import BaseModel, Field, NonNegativeInt, PositiveInt, SecretStr
 
-from .context import MODES, ROOT, Failure
+from .context import ROOT, Failure
 
 
 class Settings(BaseModel):
@@ -21,12 +21,10 @@ class Settings(BaseModel):
     timeout_seconds: PositiveInt = 60
     max_output_tokens: NonNegativeInt = 0
     temperature: float | None = Field(default=None, ge=0, le=2)
-    mode: str = "agent_v3"
     max_requests: NonNegativeInt = 16
-    max_tools: NonNegativeInt = 32
+    max_tools: PositiveInt = 10
     max_tokens: NonNegativeInt = 80000
     task_seconds: NonNegativeInt = 300
-    max_fixes: int = Field(default=3, ge=0, le=3)
 
     @classmethod
     def load(cls):
@@ -56,7 +54,6 @@ class Settings(BaseModel):
             or u.query
             or u.fragment
             or u.scheme not in ("https", "http")
-            or self.mode not in MODES
         ):
             return "NOT_CONFIGURED"
         if u.scheme == "http" and self.verified_http_url != self.base_url:
@@ -134,7 +131,7 @@ class Client(httpx.AsyncClient):
         b = active.get()
         cfg = b.cfg
         kwargs["follow_redirects"] = False
-        for attempt in range(1 if cfg.mode == "baseline" else 2):
+        for attempt in range(2):
             b.check()
             if cfg.max_requests and b.requests >= cfg.max_requests:
                 b.limit("requests")
@@ -204,14 +201,10 @@ class Client(httpx.AsyncClient):
                     await response.aclose()
             except (httpx.TransportError, TimeoutError):
                 b.emit("http", attempt=b.requests, status=0, duration=monotonic() - start)
-            if attempt or cfg.mode == "baseline" or monotonic() + delay >= b.deadline:
+            if attempt or monotonic() + delay >= b.deadline:
                 b.error = "TEMPORARILY_UNAVAILABLE"
                 raise Failure(b.error)
             await asyncio.sleep(delay)
-
-
-class Probe(BaseModel):
-    value: str
 
 
 class Provider:
@@ -232,11 +225,11 @@ class Provider:
         if self.cfg.status() != "CHECKING":
             return
         self.status = "CHECKING"
-        b = Budget(self.cfg.model_copy(update={"mode": "agent_v3", "max_requests": 10}))
+        b = Budget(self.cfg.model_copy(update={"max_requests": 10}))
         token = active.set(b)
         try:
             from openai import AsyncOpenAI
-            from pydantic_ai import Agent, PromptedOutput
+            from pydantic_ai import Agent
             from pydantic_ai.capabilities import AbstractCapability
             from pydantic_ai.models.openai import OpenAIChatModel
             from pydantic_ai.providers.openai_compatible import OpenAICompatibleProvider
@@ -289,16 +282,14 @@ class Provider:
             test = Agent(
                 self.model,
                 tools=[neutral_probe],
-                output_type=PromptedOutput(Probe, template=False),
+                instructions="Return the tool result verbatim as plain text.",
                 capabilities=[ProbeChoice()],
                 retries=0,
-                instructions="You must use the neutral_probe function to obtain a random secret value. You cannot know it in advance. First call the tool with no arguments. Only after receiving its result, return the exact result in the value field. Never invent or guess the result.",
             )
             result = await test.run(
-                "Call neutral_probe once and return its value unchanged. Return a JSON object "
-                "with one field named value containing the exact 24-character string from the tool."
+                "Call neutral_probe once and return the exact tool value as plain text."
             )
-            if values != [result.output.value]:
+            if values != [result.output.strip()]:
                 raise Failure("INCOMPATIBLE")
             try:
                 async with plain.run_stream("Reply OK") as stream:

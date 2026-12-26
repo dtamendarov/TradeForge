@@ -221,30 +221,13 @@ def register_mandates(app: FastAPI, broker: Broker):
     def validate(request: Request, mid: UUID, vid: UUID, body: Command) -> Mandate:
         with broker.scope(session_id(request), allow_mock=True) as engine:
             if engine._get(mid).executor == "python":
-                svc = app.state.agent
-                owner = (session_id(request), request.headers.get("X-Agent-Session"))
-                key = (owner, mid, vid, body.revision)
-                svc.defects.pop(key, None)
-                try:
-                    return engine.python.configure(
-                        mid,
-                        vid,
-                        body.revision,
-                        inspect_source=inspect_draft,
-                        simulate=lambda m, v, values: validate_draft(svc.lab, m, v, values),
-                    )
-                except Problem as exc:
-                    if (
-                        exc.code == "CODE_DEFECT"
-                        and owner[1]
-                        and svc.provider.cfg.mode == "agent_v3"
-                        and svc.provider.cfg.max_fixes
-                    ):
-                        if len(svc.defects) >= 128:
-                            svc.defects.pop(next(iter(svc.defects)))
-                        svc.defects[key] = exc.details
-                        exc.details = exc.details | {"repairable": True}
-                    raise
+                return engine.python.configure(
+                    mid,
+                    vid,
+                    body.revision,
+                    inspect_source=inspect_draft,
+                    simulate=lambda m, v, values: validate_draft(app.state.simulate, m, v, values),
+                )
             return engine.configure(mid, vid, body.revision)
 
     @router.post(path + "/start")

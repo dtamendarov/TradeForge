@@ -64,12 +64,7 @@ def test_mandate_ui(page):
     click(page, "Проверить версию")
     expect(page.locator(".headline")).to_contain_text("v1 · В работе")
     expect(page.locator(".headline")).to_contain_text("v2 · Готова")
-    step.fill("21")
-    expect(page.get_by_text("Перевести в работу", exact=True)).to_have_count(0)
-    click(page, "Проверить версию")
-    expect(page.locator(".parameter .error").first).to_contain_text("Максимум")
-    step.fill("0,3")
-    click(page, "Проверить версию")
+    expect(step).to_be_disabled()
     click(page, "Перевести в работу")
     click(page, "Заменить v1 на v2")
     expect(page.locator(".headline")).to_contain_text("v2 · В работе")
@@ -180,6 +175,13 @@ def test_agent(page):
     click(page, "Заменить v1 на v2")
     expect(page.locator(".headline")).to_contain_text("v2 · В работе")
     demo(page)
+    running = httpx.get(url).json()
+    send(page)
+    expect(page.locator("article.assistant").last).to_be_visible()
+    expect(page.locator(".apply")).to_have_count(0)
+    assert httpx.get(url).json() == running
+    click(page, "Создать версию")
+    expect(page.locator(".headline")).to_contain_text("v3 · Черновик")
     before = httpx.get(url).json()
     send(page)
     click(page, "Отклонить")
@@ -324,9 +326,11 @@ def test_retry_existing_candidate(page):
         {"source": source, "template": TEMPLATE},
     )
     demo(sandbox)
+    click(sandbox, "Создать версию")
+    expect(sandbox.locator(".headline")).to_contain_text("v3 · Черновик")
     send(sandbox)
     click(sandbox, "Отклонить")
-    assert sandbox.evaluate("window.calls") == []
+    assert sandbox.evaluate("window.calls") == [["versions", "v2"]]
     send(sandbox)
     click(sandbox, "Применить к черновику")
     expect(sandbox.locator("#chat")).to_contain_text("v3")
@@ -610,8 +614,7 @@ def test_rt01_upload(page, filename):
     expect(page.locator(".headline")).to_contain_text("Отменена")
 
 
-@pytest.mark.parametrize("debug", [False, True])
-def test_remote_agent_shared(page, debug):
+def test_mandate_chat_while_general_chat_is_busy():
     from pathlib import Path
 
     from apps.frontend.mandates import TEMPLATE
@@ -620,70 +623,271 @@ def test_remote_agent_shared(page, debug):
     source = "\n".join(
         (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
     )
-    page.goto(STUDIO + "/_stcore/health")
-    page.evaluate(
-        """async ({source,template,debug})=>{
-      const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
-      const host=document.createElement("section")
-      document.body.replaceChildren(host)
-      const parentElement=host.attachShadow({mode:"open"})
-      window.calls=[]
-      function deliver(command={},reply){
-        const data={debug,id:command.id,online:true,accounts:["a"],instruments:[],cards:[],agent_status:"READY",
-          version:{version:"test"},health:{adapter:"mock"},events:[],template,reply}
-        module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
-          if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
-          window.calls.push(cmd.action)
-          const stages={"ask":"INTAKE","agent-get":"WAITING_PLAN_APPROVAL","agent-reply":"DONE"}
-          const task={task_id:"demo",revision:1,stage:stages[cmd.action],fixes:0,result:{message:cmd.action==="agent-reply"?"Версия сохранена":"Проверка"}}
-          if(debug) {
-            task.debug_config={mode:"agent_v3",model:"test"}
-            task.debug_requests=[{step:1,attempt:1,system:["<b>test</b>"],tools:[{function:{name:"get_balance"}}],settings:{stream:true}}]
-            task.debug=[{step:1,expected:"JSON",finish:"stop",content:"test content",tool_calls:[]}]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<body/>"))
+        page.goto("http://localhost/")
+        page.evaluate(
+            """async ({source,template})=>{
+          const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+          const parentElement=document.body.attachShadow({mode:"open"})
+          const card={...template,id:"m",account_id:"a",ticker:"SBER",revision:3,instrument_id:"sber-id",
+            versions:[{version:2,id:"v2",status:"DRAFT",parameters:{step:"0.5",stop:"1"},issues:{}}]}
+          window.requests=[]
+          function deliver(command={},reply){
+            const data={id:command.id,online:true,accounts:["a"],instruments:["mock-id"],cards:[card],
+              agent_status:"READY",version:{version:"test"},health:{adapter:"mock"},
+              mid:"m",events:[],template,reply}
+            module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
+              if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
+              if(cmd.action==="instrument")return queueMicrotask(()=>deliver(cmd,
+                {ok:true,data:{instrument_id:"mock-id",ticker:"MOCK",name:"Бумага"}}))
+              if(cmd.action==="ask")requests.push(cmd.body)
+              const scoped=!!cmd.body.mandate_id
+              const task={task_id:scoped?"second":"first",stage:scoped?"DONE":"RUNNING",
+                result:scoped?{message:"Ответ по поручению"}:{},fixes:0}
+              queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
+            }})
           }
-          task.report={model:"test",requests:1,tools:1,tokens:8,ms:1234,limits:{tokens:0},
-            steps:[{stage:"INTAKE",ms:1234,input:5,output:3,http:[200],outcome:"ROUTE",
-              tools:[{origin:"backend",name:"search_instruments"}]}]}
-          queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
-        }})
-      }
-      deliver()
-    }""",
-        {"source": source, "template": TEMPLATE, "debug": debug},
+          deliver()
+        }""",
+            {"source": source, "template": TEMPLATE},
+        )
+        click(page, "Агент")
+        click(page, "Новый диалог")
+        box = page.locator("[name=message]")
+        box.fill("Общий вопрос")
+        box.press("Enter")
+        expect(page.locator("[data-act=agent-stop]")).to_be_visible()
+        click(page, "Выбрать контекст")
+        page.locator("dialog section button").click()
+        expect(page.locator(".scope")).to_contain_text("SBER")
+        expect(page.locator("[data-act=agent-stop]")).to_have_count(0)
+        click(page, "Студия")
+        click(page, "Свернуть")
+        click(page, "Написать агенту по поручению")
+        expect(box).to_be_focused()
+        click(page, "Новый диалог")
+        expect(page.locator(".scope")).to_contain_text("SBER")
+        box.fill("Объясни поручение")
+        box.press("Enter")
+        expect(page.locator("#chat")).to_contain_text("Ответ по поручению")
+        first, second = page.evaluate("requests")
+        assert first["dialog_id"] != second["dialog_id"]
+        assert first.get("mandate_id") is None
+        assert second["mandate_id"] == "m" and second["version_id"] == "v2"
+        assert second["revision"] == 3 and second["instrument_id"] == "sber-id"
+        box.fill("Сформируй поручение на лимитную покупку")
+        click(page, "Выбрать контекст")
+        click(page, "Выбрать бумагу")
+        click(page, "MOCK · Бумага")
+        expect(page.locator(".scope")).to_contain_text("MOCK")
+        box.press("Enter")
+        page.wait_for_function("requests.length===3")
+        third = page.evaluate("requests[2]")
+        assert third["instrument_id"] == "mock-id" and not third.get("mandate_id")
+        assert third["dialog_id"] != second["dialog_id"]
+        browser.close()
+
+
+def test_python_draft_form_without_code(monkeypatch):
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from apps.backend.main import create_app
+    from apps.frontend.mandates import ACCOUNTS, INSTRUMENTS, TEMPLATE
+
+    monkeypatch.setenv("BROKER_ADAPTER", "mock")
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
     )
-    box = page.locator("[name=message]")
-    box.fill("Создай поручение")
-    box.press("Enter")
-    click(page, "Агент")
-    click(page, "Согласовать логику")
-    expect(page.locator("#chat")).to_contain_text("Версия сохранена")
-    report = page.locator("#chat .agent-report").last
-    report.locator("summary").click()
-    expect(report.locator("ol")).to_be_visible()
-    expect(report).to_contain_text("Backend · search_instruments")
-    expect(report).to_contain_text("вход 5 · выход 3")
-    expect(report).to_contain_text("Суммарные лимиты задачи отключены")
-    if debug:
+    client = TestClient(create_app())
+    data = exchange(client, {}, set())
+    data.update(template=TEMPLATE, accounts=ACCOUNTS, instruments=INSTRUMENTS)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<body/>"))
+        page.goto("http://localhost/")
+        page.evaluate(
+            """async ({source,data})=>{
+                const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+                const parentElement=document.body.attachShadow({mode:"open"})
+                module.default({parentElement,data,setTriggerValue:(_,cmd)=>{window.cmd=cmd}})
+            }""",
+            {"source": source, "data": data},
+        )
+        click(page, "Новое поручение")
+        page.locator("dialog [name=executor]").select_option("python")
+        page.locator("dialog [name=name]").fill("Черновик без кода")
+        page.locator("dialog form button.primary").click()
+        command = page.evaluate("window.cmd")
+        browser.close()
+    assert command["action"] == "create"
+    result = exchange(client, command, set())["reply"]
+    assert result["ok"], result
+    assert result["data"]["script"] == ""
+    assert result["data"]["versions"][0]["status"] == "DRAFT"
+
+
+def test_agent_parameter_editor():
+    from pathlib import Path
+
+    from apps.frontend.mandates import TEMPLATE
+
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+    )
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<body/>"))
+        page.goto("http://localhost/")
+        page.evaluate(
+            """async ({source,template})=>{
+          const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+          const parentElement=document.body.attachShadow({mode:"open"})
+          const card={...template,id:"m",account_id:"a",ticker:"DEMO",revision:1,executor:"python",
+            parameter_schema:[{key:"lots",name:"Лоты",type:"integer",required:true},
+              {key:"limit_price",name:"Цена",type:"decimal",required:true}],
+            versions:[{version:1,id:"v",status:"DRAFT",parameters:{},issues:{},runtime_info:{},state:{},generation_info:{},runtime_info:{},
+              generation_info:{validation:{lot_size:10}}}]}
+          window.showFailure=()=>{
+            card.check={ok:false,errors:1,warnings:0,items:[{rule:"S2",level:"error",line:19,message:"price_type",hint:"Используйте order_type."}]}
+            card.versions[0].status="FAILED"
+            card.versions[0].runtime_info.failure={error_message:"<b>ошибка</b>",handler:"on_timer",line:19,error_type:"TypeError"}
+            card.revision++
+            deliver()
+          }
+          window.calls=[]
+          function deliver(command={},reply){
+            const data={id:command.id,agent_status:"READY",online:true,accounts:["a"],instruments:[],cards:[structuredClone(card)],
+              version:{version:"test"},health:{adapter:"mock"},mid:"m",events:[],template,reply}
+            module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
+              if(cmd.action==="refresh")return queueMicrotask(()=>deliver(cmd))
+              calls.push(cmd)
+              if(cmd.action==="save")card.versions[0].parameters=cmd.body.parameters
+              if(cmd.action==="validate" && card.versions[0].parameters.lots===3){
+                card.versions[0].status="DRAFT"
+                return queueMicrotask(()=>deliver(cmd,{ok:false,status:422,data:{code:"CODE_DEFECT",message:"Ошибка кода",details:{}}}))
+              }
+              if(cmd.action==="ask")return queueMicrotask(()=>deliver(cmd,{ok:false,status:503,data:{message:"offline"}}))
+              if(cmd.action==="validate")card.versions[0].status="READY"
+              card.revision++
+              queueMicrotask(()=>deliver(cmd,{ok:true,data:structuredClone(card)}))
+            }})
+          }
+          deliver()
+        }""",
+            {"source": source, "template": TEMPLATE},
+        )
+        lots = page.locator("[data-field=lots]")
+        price = page.locator("[data-field=limit_price]")
+        expect(lots).to_have_value("")
+        expect(price).to_have_value("")
+        expect(page.locator("#fields")).to_contain_text("Заполните обязательные поля")
+        lots.fill("2")
+        click(page, "Сохранить")
+        expect(price).to_have_value("")
+        price.fill("307,15")
+        click(page, "Проверить версию")
+        expect(page.locator("#fields")).to_contain_text("Запуск требует подтверждения")
+        click(page, "Запустить")
+        expect(page.locator("dialog")).to_contain_text("Подтвердить запуск")
+        page.keyboard.press("Escape")
+        expect(lots).to_be_disabled()
+        expect(price).to_be_disabled()
+        calls = page.evaluate("calls")
+        assert [x["action"] for x in calls] == ["save", "save", "validate"]
+        assert calls[0]["body"]["parameters"] == {"lots": 2}
+        assert calls[1]["body"]["parameters"] == {"lots": 2, "limit_price": "307.15"}
+        page.evaluate("showFailure()")
+        click(page, "Код")
+        expect(page.get_by_text("S2 · строка 19")).to_be_visible()
+        expect(page.get_by_text("Ошибка исполнения · on_timer, строка 19")).to_be_visible()
+        expect(page.get_by_text("TypeError · <b>ошибка</b>")).to_be_visible()
+        assert all(x["action"] != "ask" for x in page.evaluate("calls"))
+        browser.close()
+
+
+def test_empty_draft_from_general_chat():
+    from pathlib import Path
+
+    from apps.frontend.mandates import TEMPLATE
+
+    path = Path("apps/frontend/studio")
+    source = "\n".join(
+        (path / name).read_text() for name in ("model.js", "view.js", "agent.js", "studio.js")
+    )
+    mid = str(uuid4())
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page()
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.set_default_timeout(5000)
+        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body="<body/>"))
+        page.goto("http://localhost/")
+        page.evaluate(
+            """async ({source,template,mid})=>{
+          const module=await import(URL.createObjectURL(new Blob([source],{type:"text/javascript"})))
+          const parentElement=document.body.attachShadow({mode:"open"})
+          const card={...template,id:mid,account_id:"a",ticker:"DEMO",revision:1,instrument_id:"demo-id",
+            executor:"python",script:"",parameter_schema:[],name:"Пустое поручение",
+            versions:[{version:1,id:"v",status:"DRAFT",parameters:{},issues:{},runtime_info:{},state:{},generation_info:{}}]}
+          const tools=["search_instruments","create_mandate_draft"].map(name=>({origin:"model",name}))
+          const report={steps:[{http:[200,200],stage:"RUNNING",tools,ms:17}],limits:{},ms:17,
+            tools:2,tokens:14,model:"Fake",requests:2}
+          let cards=[]
+          function deliver(command={},reply){
+            const data={id:command.id,online:true,accounts:["a"],instruments:["demo-id"],cards,
+              agent_status:"READY",version:{version:"test"},health:{adapter:"mock"},debug:true,
+              events:[],template,reply}
+            module.default({parentElement,data,setTriggerValue:(_,cmd)=>{
+              if(cmd.action==="ask" && cards.length){
+                window.followup=cmd.body
+                cards=[{...card,name:"Пример",revision:2}]
+                return queueMicrotask(()=>deliver(cmd,{ok:true,data:{task_id:cmd.id,stage:"DONE",fixes:0,result:{message:"Обновлено"}}}))
+              }
+              if(cmd.action==="ask")window.sent=cmd.body
+              if(cmd.action==="agent-get")cards=[card]
+              const task={task_id:"t",fixes:0,stage:"RUNNING",result:{}}
+              if(cards.length)Object.assign(task,{stage:"DONE",report,result:{
+                message:"Создан пустой черновик DEMO · ID "+mid,
+                object:{mandate_id:mid,version_id:"v",empty:true,status:"DRAFT"}}})
+              queueMicrotask(()=>deliver(cmd,{ok:true,data:task}))
+            }})
+          }
+          deliver()
+        }""",
+            {"source": source, "template": TEMPLATE, "mid": mid},
+        )
+        click(page, "Агент")
+        click(page, "Новый диалог")
+        box = page.locator("[name=message]")
+        box.fill("Создай поручение DEMO")
+        box.press("Enter")
+        expect(page.locator("#chat")).to_contain_text(mid)
+        assert not page.evaluate("sent.instrument_id || sent.mandate_id")
         click(page, "Отладка")
-        config = page.locator('[data-step="demo-config"]')
-        config.locator("summary").click()
-        expect(config.locator("pre")).to_contain_text("agent_v3")
-        step = page.locator('[data-step="demo-0"]')
-        step.locator(":scope > summary").click()
-        for key, text in [
-            ("request-1-system", "<b>test</b>"),
-            ("request-1-tools", "get_balance"),
-            ("response-0-0", "tool_calls"),
-        ]:
-            panel = step.locator(f'[data-step="demo-{key}"]')
-            panel.locator("summary").click()
-            expect(panel.locator("pre")).to_be_visible()
-            expect(panel.locator("pre")).to_contain_text(text)
-        expect(step.locator("pre b")).to_have_count(0)
-        step.locator(":scope > summary").click()
-        expect(step.locator("pre").first).not_to_be_visible()
+        page.locator("#debug-feed summary").first.click()
+        for tool in ("search_instruments", "create_mandate_draft"):
+            expect(page.locator("#debug-feed")).to_contain_text("Модель · " + tool)
         click(page, "Чат")
-        expect(page.locator("#chat")).to_contain_text("Версия сохранена")
-    else:
-        expect(page.get_by_role("button", name="Отладка")).to_have_count(0)
-    assert page.evaluate("window.calls") == ["ask", "agent-get", "agent-reply"]
+        for revision, text in enumerate(["Назови его Пример", "Теперь напиши код"], 1):
+            box.fill(text)
+            box.press("Enter")
+            page.wait_for_function("r=>window.followup?.revision===r", arg=revision)
+            followup = page.evaluate("followup")
+            assert followup["mandate_id"] == mid and followup["version_id"] == "v"
+            assert followup["dialog_id"] == page.evaluate("sent.dialog_id")
+        click(page, "Открыть в Студии")
+        assert not errors
+        expect(page.locator(".identity")).to_contain_text(mid)
+        expect(page.locator(".parent")).to_contain_text("DEMO")
+        expect(page.locator(".parent")).to_contain_text(mid[:8])
+        browser.close()

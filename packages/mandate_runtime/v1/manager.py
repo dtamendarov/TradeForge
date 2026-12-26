@@ -3,13 +3,58 @@ from time import monotonic
 from uuid import uuid4
 
 from packages.domain.mandates import Problem, Status
+from packages.mandate_check import require_valid
 from packages.mandate_engine import Engine
 
-from .channel import Channel, connect
+from .channel import Channel, HandlerError, connect
 from .clock import Clocks
 from .contract import HANDLERS, definition, resolve
-from .execution import preflight
+from .execution import policy, preflight
+from .failure import diagnostic
 from .run import STOP, Run, pending
+
+
+def draft_definition(body, *, previous=None):
+    if body.template_id is not None:
+        raise Problem("INVALID_DEFINITION", "Выберите один исполнитель")
+    if body.script.strip():
+        # A schema helps the editor, but a parse error must not discard the source.
+        try:
+            return definition(body)
+        except Problem:
+            # Keep editable inputs while correcting incomplete source.
+            if previous is not None:
+                return body.model_copy(
+                    update={
+                        "parameter_schema": previous.parameter_schema,
+                        "state_schema": {},
+                        "subscription_schema": [],
+                    }
+                )
+    # Incomplete code must not inherit an executable schema.
+    return body.model_copy(
+        update={"parameter_schema": [], "state_schema": {}, "subscription_schema": []}
+    )
+
+
+def risk_spec(sdk, m, version, spec):
+    validation = version.generation_info.get("validation", {})
+    if not validation:
+        return spec
+    instrument = sdk.get_instrument(m.instrument_id)
+    if instrument.lot_size != validation["lot_size"]:
+        raise Problem("INVALID_PARAMETERS", "Размер лота изменился. Проверьте объём.")
+    order = validation.get("order")
+    if not order:
+        return spec
+    if spec.get("execution") or not getattr(
+        instrument, order["order_type"].lower() + "_available", False
+    ):
+        raise Problem("INVALID_PARAMETERS", "Тип заявки недоступен или изменился режим исполнения.")
+    fields = {"lots": version.parameters.get("lots")}
+    if order["order_type"] == "LIMIT":
+        fields["limit_price"] = version.parameters.get("limit_price")
+    return {**spec, "execution": policy({**order, **fields, "repeats": 1})}
 
 
 class Manager:
@@ -26,14 +71,14 @@ class Manager:
         e = self.engine
         if hasattr(e, "adapter") and body.account_id != e.db.account:
             raise Problem("INVALID_DEFINITION", "Выберите текущий счёт")
-        return Engine.create(e, definition(body), params, source)
+        return Engine.create(e, draft_definition(body), params, source)
 
     def edit(self, mid, revision, patch):
         e = self.engine
         m = e._get(mid)
         if m.key in self.preparing:
             raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
-        body = definition(m.definition().model_copy(update=patch))
+        body = draft_definition(m.definition().model_copy(update=patch), previous=m)
         if body.executor != "python" or body.account_id != m.account_id and hasattr(e, "adapter"):
             raise Problem("INVALID_DEFINITION", "Создайте копию")
         Engine.edit(e, mid, revision, body.model_dump())
@@ -47,14 +92,24 @@ class Manager:
             }
         return e.read(mid)
 
-    def configure(self, mid, vid, rev, params=None):
+    def configure(self, mid, vid, rev, params=None, *, inspect_source=None, simulate=None):
         e = self.engine
         m = e._get(mid)
         e._guard(m, rev)
         v = m.find(vid)
         info = {}
         if params is None:
+            if not m.script.strip():
+                raise Problem(
+                    "INVALID_DEFINITION",
+                    "Добавьте код Python-поручения через «Редактировать определение».",
+                    {"script": "Добавьте класс Mandate"},
+                )
+            require_valid(m.script)
+            definition(m.definition())
             values = m.checked(v.parameters, True)
+            if inspect_source and "validation" in v.generation_info:
+                inspect_source(m, v, e.sdk.get_capabilities())
             try:
                 spec = resolve(m, values, e.sdk.get_capabilities())
             except Problem:
@@ -66,11 +121,36 @@ class Manager:
             try:
                 Channel(m.script, spec["name"], uuid4(), 0, self.connect).close()
             except Exception as exc:
+                if (
+                    inspect_source
+                    and "validation" in v.generation_info
+                    and isinstance(exc, ValueError)
+                    and str(exc) == "HANDLER_ERROR"
+                ):
+                    hint = "Worker отклонил загрузку класса. Проверьте импорты и объявления."
+                    raise Problem(
+                        "CODE_DEFECT",
+                        hint,
+                        {
+                            "stage": "load",
+                            "code": "LOAD_FAILED",
+                            "handler": None,
+                            "line": None,
+                            "column": None,
+                            "field": "script",
+                            "expected": "ready",
+                            "actual": "rejected",
+                            "hint": hint,
+                        },
+                    ) from exc
                 raise Problem(
                     "RUNTIME_UNAVAILABLE", "Изоляция недоступна или загрузка класса отклонена"
                 ) from exc
+            risk = preflight(e.sdk, m, risk_spec(e.sdk, m, v, spec))
+            if simulate and "validation" in v.generation_info:
+                simulate(m, v, values)
             info = {
-                "risk": preflight(e.sdk, m, spec),
+                "risk": risk,
                 "spec": spec,
                 "confirmation": str(uuid4()),
                 "revision": rev + 1,
@@ -92,6 +172,7 @@ class Manager:
                 or v.runtime_info.get("confirmation") != confirmation
             ):
                 raise Problem("STALE_REVISION", "Повторите подтверждение запуска")
+            require_valid(m.script)
             if m.key in self.preparing:
                 raise Problem("SWITCH_IN_PROGRESS", "Идёт подготовка")
             src = e._source(m, expected)
@@ -103,7 +184,8 @@ class Manager:
             spec = resolve(m, v.parameters, e.sdk.get_capabilities())
             if spec != v.runtime_info["spec"]:
                 raise Problem("STALE_REVISION", "Повторите проверку")
-            current = preflight(e.sdk, m, spec)
+            execution_spec = risk_spec(e.sdk, m, v, spec)
+            current = preflight(e.sdk, m, execution_spec)
             if (
                 current
                 and current["margin_enabled"]
@@ -129,7 +211,7 @@ class Manager:
         run = None
         locked = False
         try:
-            run = Run(self, m, v, spec)
+            run = Run(self, m, v, execution_spec)
             run.prepare()
             same = old and old.m.id == mid
             if old:
@@ -205,6 +287,7 @@ class Manager:
                 m.active_version_id = v.id
                 v.started_at = at
                 v.state = state
+                v.runtime_info.pop("failure", None)
                 v.runtime_info.update(run=str(run.id), generation=run.generation, sequence=0)
                 v.runtime_info.pop("confirmation", None)
                 db.owners[m.key] = (mid, vid)
@@ -226,6 +309,10 @@ class Manager:
                     old.m = e._get(old.m.id)
                     old.v = old.m.find(old.v.id)
                 if v.status == Status.STARTING:
+                    if run and isinstance(exc, (HandlerError, TimeoutError)):
+                        failure = diagnostic(run, exc, getattr(run, "method", "prepare"))
+                        v.runtime_info["failure"] = failure
+                        links.update(failure)
                     e._record(m, v, "prepare", status=Status.READY, result="failed", **links)
                     e._touch(m)
                     db.commit()
@@ -244,7 +331,7 @@ class Manager:
             old.close()
         return e.read(mid)
 
-    def end(self, run, status, reason):
+    def end(self, run, status, reason, *, details=None):
         e = self.engine
         with e.db.lock:
             if self.runs.pop(run.v.id, None) is None:
@@ -253,7 +340,9 @@ class Manager:
             if status == Status.INTERRUPTED:
                 run.v.interrupted_at = e.sdk.clock()
                 run.v.interruption_reason = reason
-            e._finish(run.m, run.v, status, reason, e.sdk.clock())
+            if details:
+                run.v.runtime_info["failure"] = details
+            e._finish(run.m, run.v, status, reason, e.sdk.clock(), **(details or {}))
             if status == Status.INTERRUPTED:
                 run.v.message = "Данные недоступны. Во время разрыва локальный стоп не проверялся."
             e.db.commit()

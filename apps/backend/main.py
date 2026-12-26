@@ -12,8 +12,9 @@ from adapters.mock import ACCOUNTS, DEMO, MockAdapter
 from adapters.mock.testing import Scenario
 from adapters.t_invest import ENDPOINTS, TInvest, Transport
 from apps.backend.account import register_account
-from apps.backend.agent import register_agent
+from apps.backend.agent import register_chat
 from apps.backend.broker import Broker, register_broker
+from apps.backend.draft_api import register_drafts
 from apps.backend.lab import simulate
 from apps.backend.mandates import register_mandates
 from apps.backend.market_routes import register_market
@@ -30,9 +31,9 @@ ADAPTERS = {"mock": MockAdapter}
 @asynccontextmanager
 async def lifespan(app):
     broker = app.state.broker
-    service = app.state.agent
-    if service.provider.status == "CHECKING":
-        service.probe = asyncio.create_task(service.provider.check())
+    chat = app.state.agent
+    if chat.provider.status == "CHECKING":
+        chat.probe = asyncio.create_task(chat.provider.check())
     done = Event()
 
     def worker():
@@ -55,11 +56,13 @@ async def lifespan(app):
         yield
     finally:
         done.set()
-        service.reset()
-        if service.probe:
-            service.probe.cancel()
-            await asyncio.gather(service.probe, return_exceptions=True)
-        await service.provider.close()
+        jobs = [t["future"] for t in chat.tasks.values()]
+        chat.reset()
+        if chat.probe:
+            chat.probe.cancel()
+            jobs.append(chat.probe)
+        await asyncio.gather(*jobs, return_exceptions=True)
+        await chat.provider.close()
         try:
             broker.close("RESTART")
         finally:
@@ -70,10 +73,6 @@ async def lifespan(app):
 
 
 def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> FastAPI:
-    if mode := os.getenv("TF_INTAKE_LAB"):
-        from apps.backend.intake_lab import create_lab
-
-        return create_lab(mode)
     if adapter is None:
         name = os.getenv("BROKER_ADAPTER", "mock")
         if name not in ADAPTERS:
@@ -101,9 +100,11 @@ def create_app(adapter: BrokerAdapter | None = None, *, transport=Transport) -> 
     app.state.broker = Broker(
         app.state.engine, lambda sandbox, token: TInvest(sandbox, token, transport), ENDPOINTS, db
     )
+    register_drafts(app, app.state.broker, ACCOUNTS[0])
+    register_chat(app, ACCOUNTS[0])
     register_account(app, app.state.broker)
     register_market(app, app.state.broker)
     register_broker(app, app.state.broker)
     register_mandates(app, app.state.broker)
-    register_agent(app, app.state.broker, partial(simulate, Scenario, ACCOUNTS[0], DEMO))
+    app.state.simulate = partial(simulate, Scenario, ACCOUNTS[0], DEMO)
     return app

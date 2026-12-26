@@ -240,7 +240,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   function request(action = "refresh", body = {}, m = context(s).m, v = context(s).v) {
     if (pending) {
       if (action === "refresh") return Promise.resolve();
-      if (pending.writing) return Promise.resolve();
+      if (pending.writing && action !== "ask" && !action.startsWith("agent-")) return Promise.resolve();
       const sid = s.broker?.session_id,
         account = s.account;
       return pending.done.then(() =>
@@ -395,7 +395,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       fieldName = focused?.name,
       start = focused?.selectionStart,
       end = focused?.selectionEnd;
-    const openDetails = all("details:not([data-step])").map((el) => el.open);
+    const openDetails = all("details:not([data-step]):not([data-check])").map((el) => el.open);
+    const checks = new Map(all("details[data-check]").map((el) => [el.dataset.check, el.open]));
     const expandedSteps = new Set(all("details[data-step][open]").map((el) => el.dataset.step));
     ui.className = [
       s.agent ? "fullAgent" : "studioView",
@@ -425,8 +426,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
      market
        ? marketPanel()
        : m
-         ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span></div><i></i>
-   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
+         ? `<div class="headline row"><div class="identity"><h1>${esc(m.ticker)}</h1><span>${esc(m.name)}</span>${m.executor === "python" && !m.script ? `<small style="overflow-wrap:anywhere">ID ${esc(m.id)}</small>` : ""}</div><i></i>
+   ${a && a.id !== v.id ? tag(a) : ""}${tag(v, true)}${ib("mandate-chat", "chat", "Написать агенту по поручению", "box")}${m.template_id ? "" : ib("more", "more", "Меню поручения", "box")}</div>
    ${v.finished_at ? `<small class="end">${time(s, v.finished_at, true)} · ${esc(reasons[v.finish_reason] || v.finish_reason)}</small>` : ""}
    <div class="strip row">${switcher(["Параметры", "Алгоритм", "Код", "Версии", "Состояние"], t.section, "section")}</div>
    ${t.section === "Параметры" ? `<section class="editor ${c.base ? "dual" : "single"}">${parameters(s, c)}</section>` : `<section id="content" class="scroll">${content(s, c)}</section>`}
@@ -452,7 +453,10 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if ($("#chat")) $("#chat").scrollTop = chat.scroll || 0;
     if ($("#content") && t?.scroll != null) $("#content").scrollTop = t.scroll;
     resize();
-    all("details:not([data-step])").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details:not([data-step]):not([data-check])").forEach((el, i) => (el.open = !!openDetails[i]));
+    all("details[data-check]").forEach((el) => {
+      if (checks.has(el.dataset.check)) el.open = checks.get(el.dataset.check);
+    });
     all("details[data-step]").forEach((el) => (el.open = expandedSteps.has(el.dataset.step)));
     const target = fieldKey
       ? all("[data-field]").find((el) => el.dataset.field === fieldKey)
@@ -472,7 +476,9 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const err = r.data;
     if (c?.b && r.status === 422) c.b.errors = err.details || {};
     if (modal.open)
-      ask(".error").textContent = err.message + " " + Object.values(err.details || {}).join(" ");
+      ask(".error").textContent = err.details?.line && err.details?.column
+        ? err.message
+        : [err.message, ...Object.values(err.details || {})].join(" ");
     else notice(err.message, true);
     if (err.code === "STALE_REVISION" && c?.b.dirty) stale(c);
     render();
@@ -624,7 +630,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
   <label>Инструмент${choice(
     "instrument_id",
     "Инструмент",
-    (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id]),
+    (!create && !x.instrument_id ? [["", x.ticker || "Без тикера"]] : (s.broker?.connected ? [x.instrument_id] : s.settings.instruments).map((id) => [id, id])),
     x.instrument_id,
   )}</label></div>
   ${
@@ -644,7 +650,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
           )
           .join("")
   }
-  ${!copy ? `<label id="fileBlock" hidden>Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
+  ${!copy ? `<label id="fileBlock" hidden>Код можно добавить позже. Загрузить один файл .py<input type="file" accept=".py"></label>` : ""}
   <div class="row">${btn("dismiss", "Отмена", "box")}<i></i><button class="primary write">${label}</button></div></form>`,
     );
     if (!copy) {
@@ -679,6 +685,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       const body = Object.fromEntries(new FormData(e.target));
       if (body.executor === "python") {
         body.parameters = {};
+        if (!body.description.trim()) body.description = body.name;
         body.algorithm = body.algorithm || body.description;
         body.instruction = body.instruction || body.description;
       }
@@ -738,13 +745,68 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       chat.scroll = feed.scrollTop;
     }
   }
+  async function chooseInstrument(chat) {
+    const live = s.broker?.connected;
+    let rows = [];
+    dialog(
+      "Выбрать бумагу",
+      `<input name="ticker" aria-label="Поиск бумаги" placeholder="Тикер или название">
+       ${live ? btn("find", "Найти", "primary write") : ""}<section>Загрузка…</section>`,
+      async (id, el) => {
+        if (id === "find") {
+          const query = input.value.trim();
+          if (!query) return input.focus();
+          const response = await brokerCall("search", { query });
+          if (!active() || fail(response)) return;
+          rows = response.data;
+          show();
+          return;
+        }
+        const share = rows[el.dataset.index];
+        if (!active() || !share) return;
+        const next = s.dialogs.create();
+        next.instrument = { id: share.instrument_id, label: describe(share) };
+        next.input = chat.input;
+        chat.input = "";
+        modal.close();
+        render();
+        $("[name=message]")?.focus();
+      },
+    );
+    const input = ask("[name=ticker]");
+    const active = () => modal.open && input.isConnected && s.dialogs.current() === chat;
+    const describe = (item) => [item.ticker, item.name, item.venue].filter(Boolean).join(" · ");
+    const show = () => {
+      ask("section").innerHTML = rows.map((row, i) =>
+        live || describe(row).toLowerCase().includes(input.value.trim().toLowerCase())
+          ? btn("select-paper", esc(describe(row)), "box", `data-index="${i}"`) : ""
+      ).join("") || "Бумаги не найдены";
+    };
+    input.focus();
+    if (live) {
+      ask("section").textContent = "";
+      input.onkeydown = (event) => {
+        if (event.key === "Enter") ask("[data-act=find]").click();
+      };
+      return;
+    }
+    input.oninput = show;
+    for (const instrument_id of s.settings.instruments) {
+      const response = await request("instrument", { instrument_id });
+      if (!active()) return;
+      if (response?.ok) rows.push(response.data);
+    }
+    show();
+  }
   function chooseContext() {
     const chat = s.dialogs.current();
     dialog(
       "Контекст диалога",
-      `<input name="lookup" aria-label="Поиск по названию" placeholder="Название или тикер"><section></section>${chat.mid ? btn("unbind", "Убрать из контекста", "box") : ""}`,
+      `${s.remote ? btn("instrument-context", "Выбрать бумагу", "box") : ""}<input name="lookup" aria-label="Поиск по названию" placeholder="Название или тикер"><section></section>${chat.mid || chat.instrument ? btn("unbind", "Убрать из контекста", "box") : ""}`,
       (id, el) => {
-        if (id === "unbind") s.dialogs.bind(chat, null, null);
+        if (id === "instrument-context") return chooseInstrument(chat);
+        if (id === "unbind" && chat.instrument) s.dialogs.create();
+        else if (id === "unbind") s.dialogs.bind(chat, null, null);
         else s.dialogs.bind(chat, el.dataset.mid, id);
         modal.close();
         render();
@@ -784,9 +846,6 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         ? body
         : {
             task_id: current.task_id,
-            ...(action === "agent-reply"
-              ? { revision: current.revision, request_id: crypto.randomUUID() }
-              : {}),
             ...body,
           },
     );
@@ -799,27 +858,22 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     const task = (chat.task = reply.data),
       r = task.result;
     const done = ["DONE", "FAILED", "BLOCKED", "CANCELLED"].includes(task.stage);
-    const polling = !done && !task.stage.startsWith("WAITING");
+    const polling = !done;
     let item = chat.messages.find((x) => x.id === task.task_id);
-    if (!item || action === "agent-reply") {
-      if (item) item.id = crypto.randomUUID();
+    if (!item) {
       item = { role: "assistant", id: task.task_id, at: Date.now() };
       chat.messages.push(item);
     }
     chat.active = done ? null : task.task_id;
-    chat.waiting = polling || task.stage === "WAITING_CONFIRMATION";
+    chat.waiting = polling;
+    if (done && (r.object?.bind || r.object?.empty)) {
+      const { m, v } = linked(s, { account: chat.account, mid: r.object.mandate_id, vid: r.object.version_id });
+      if (m && v) s.dialogs.bind(chat, m.id, v.id, true);
+    }
     item.task = task;
     item.label =
-      "TradeForge Agent · " + (taskStages[task.stage] || task.stage) + " · Исправлений " + task.fixes;
-    item.text = [
-      r.message || r.code,
-      ...Object.values(r.questions || {}),
-      taskDetails(r),
-      r.next_action,
-      r.minimum_amount ? "Минимальная сумма · " + r.minimum_amount : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+      "TradeForge Agent · " + (taskStages[task.stage] || task.stage);
+    item.text = r.message || r.error || r.code || "";
     render();
     if (s.dialogs.current() === chat) scrollLatest(chat);
     if (polling)
@@ -838,7 +892,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       mid: chat.mid,
       vid: chat.vid,
       account: chat.account,
-      label: accountName(chat.account) + " · " + contextLabel(m, v),
+      label: accountName(chat.account) + " · " + (chat.instrument?.label || contextLabel(m, v)),
       revision: m?.revision,
       role: "user",
       text: chat.input.trim(),
@@ -852,11 +906,6 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     scrollLatest(chat);
     $("[name=message]")?.focus();
     if (s.remote) {
-      if (chat.active)
-        return remoteTask(chat, "agent-reply", {
-          action: chat.task.stage === "WAITING_PLAN_APPROVAL" ? "edit" : "answer",
-          text: msg.text,
-        });
       return remoteTask(chat, "ask", {
         text: msg.text,
         request_id: msg.id,
@@ -865,7 +914,7 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         mandate_id: m?.id,
         version_id: v?.id,
         revision: m?.revision,
-        instrument_id: m?.instrument_id,
+        instrument_id: m?.instrument_id || chat.instrument?.id,
       });
     }
     await Promise.all([new Promise((done) => setTimeout(done, 650)), refreshObject(m)]);
@@ -999,63 +1048,19 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
     if (!t?.buffer?.dirty) return go();
     guard(go, { m, t, v: version(m, t.vid), b: t.buffer });
   }
-  async function applyProposal(chat, msg, choiceId) {
+  async function applyProposal(chat, msg) {
     if (msg.busy || msg.done || !msg.changes.length || !s.online || !s.demo) return;
     const { m, v: origin } = linked(s, msg);
     if (!m || validateProposal(msg, m)) return render();
-    if (s.tabs.get(m.id)?.buffer?.dirty) return guardTarget(m, () => applyProposal(chat, msg, choiceId));
-    let target = version(m, msg.target || choiceId);
-    if (!target && !choiceId && editable(origin)) target = origin;
-    const drafts = m.versions.filter(editable);
-    if (!target && !choiceId && drafts.length) {
-      dialog(
-        "Выберите черновик",
-        drafts.map((x) => btn(x.id, versionLabel(x), "box write")).join("") +
-          btn("new", "Создать новый", "box write"),
-        (id) => {
-          modal.close();
-          applyProposal(chat, msg, id);
-        },
-      );
-      return;
-    }
-    if (target && !editable(target)) return notice("Версия уже недоступна для изменения.");
+    if (s.tabs.get(m.id)?.buffer?.dirty) return guardTarget(m, () => applyProposal(chat, msg));
+    if (!editable(origin)) return notice("Версия доступна только для чтения.");
+    const target = origin;
     msg.busy = true;
     msg.error = "";
     msg.issues = {};
     render();
     try {
-      let card = m;
-      if (!target) {
-        const result = await request(
-          "versions",
-          { revision: m.revision, source_version_id: origin.id },
-          m,
-          origin,
-        );
-        if (result?.data.code === "UNKNOWN_RESULT") {
-          card = linked(s, msg).m;
-          const created = card?.versions.filter(
-            (x) => x.parent_version_id === origin.id && !version(m, x.id) && x.status === "DRAFT",
-          );
-          if (created?.length !== 1) {
-            msg.error = result.data.message;
-            return;
-          }
-          target = created[0];
-          msg.target = target.id;
-          msg.revision = card.revision;
-          msg.error = result.data.message + " Создана v" + target.version + ".";
-          return;
-        }
-        if (!result?.ok) {
-          msg.error = result?.data.message;
-          return;
-        }
-        card = result.data;
-        target = card.versions.at(-1);
-        msg.revision = card.revision;
-      }
+      const card = m;
       msg.target = target.id;
       const parameters = {
         ...target.parameters,
@@ -1826,8 +1831,16 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         $("[name=message]")?.focus();
         return;
       }
+      case "mandate-chat":
+        s.dialogs.restore(m, v).inspect = false;
+        s.side = true;
+        if (small()) s.mobile = "rightPane";
+        render();
+        $("[name=message]")?.focus();
+        return;
       case "new-chat":
-        s.dialogs.create();
+        if (!s.agent && m) s.dialogs.create(m.id, v.id);
+        else s.dialogs.create();
         s.detail = null;
         s.tree = false;
         s.chatSearch = "";
@@ -1849,22 +1862,8 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
         chat.inspect = action === "debug-view";
         render();
         return;
-      case "agent-start":
-        s.dialogs.bind(chat, el.dataset.mid, el.dataset.vid);
-        chat.input = "Запусти выбранную версию поручения";
-        return sendMessage();
-      case "agent-edit":
-        $("[name=message]").focus();
-        return notice("Опишите изменения в сообщении");
       case "agent-stop":
         return remoteTask(chat, "agent-cancel");
-      case "agent-approve":
-        return remoteTask(chat, "agent-reply", { action: "approve" });
-      case "agent-confirm":
-        return remoteTask(chat, "agent-reply", {
-          action: "confirm",
-          confirmation: chat.task.result.confirmation,
-        });
       case "agent-check":
         return request("agent-check");
       case "send":
@@ -2015,15 +2014,26 @@ export default function mount({ parentElement: root, data, setTriggerValue }) {
       case "more":
         return dialog(
           "Меню поручения",
-          (!m.locked_at ? btn("edit", "Редактировать определение", "box write") : "") +
+          (!m.locked_at && !m.definition_fixed && m.versions.every(editable) ? btn("edit", "Редактировать определение", "box write") : "") +
             btn("copy", "Создать копию", "box write"),
           (act) => {
             modal.close();
             guard(() => form(act));
           },
         );
-      case "new":
-        return guard(() => mutate("versions", { source_version_id: v.id }, context(s)));
+      case "history": {
+        return request("history", {}, m, v).then((r) => {
+        if (!fail(r, c))
+          dialog("История ревизий", r.data.map((x) =>
+            `<p>v${esc(x.version)} · №${esc(x.revision)} · ${x.author === "agent" ? "Агент" : "Пользователь"} · ${esc(x.at)}</p>`
+          ).join("") || "Нет ревизий");
+        });
+      }
+      case "new": {
+        const existing = m.versions.find(editable);
+        if (existing) return guard(() => showCard(m, existing.id));
+        return guard(() => mutate("versions", { source_version_id: m.versions.at(-1).id }, context(s)));
+      }
       case "save":
         return save(c);
       case "validate":

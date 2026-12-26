@@ -112,7 +112,7 @@ def lab():
                         "--cpus",
                         "1",
                         "-i",
-                        "tf-worker-test:08",
+                        os.getenv("TF_WORKER_IMAGE", "tf-worker-test:08"),
                         "python",
                         "-I",
                         "-B",
@@ -293,7 +293,8 @@ def test_observer(lab):
     [
         "raise ValueError()",
         "c.state['count']='bad'",
-        "c.sdk.forbidden()",
+        # Indirect lookup exercises runtime denial independently of the direct-call check.
+        "(c.sdk,)[0].forbidden()",
         "while True: pass",
         "c.state['count']=len('x' * (300*1024*1024))",
     ],
@@ -462,8 +463,10 @@ def test_rt03_04_06_30(lab):
     vid = m.versions[-1].id
     m = rt.configure(m.id, vid, m.revision)
     old = m.find(vid).runtime_info["confirmation"]
-    updated = rt.configure(m.id, vid, m.revision, {})
-    assert updated.find(vid).status == Status.DRAFT
+    with pytest.raises(Problem, match="Конфигурация уже использована"):
+        rt.configure(m.id, vid, m.revision, {})
+    assert e.read(m.id) == m
+    e.new_version(m.id, vid, m.revision)
     with pytest.raises(Problem):
         rt.start(m.id, vid, m.revision, old)
 
@@ -651,7 +654,7 @@ def test_rt12_external_read_only(lab):
     state={{}}
     subscriptions=[{{"event":"PRICE_UPDATED","instrument":"{SECOND}"}}]
     def on_price(self,c,q):
-        c.sdk.place_order(instrument_id="{SECOND}",side="BUY",lots=1,limit_price="310")
+        (c.sdk,)[0].place_order(instrument_id="{SECOND}",side="BUY",lots=1,limit_price="310")
 ''',
     )
     assert SECOND in r.snapshot()
@@ -710,9 +713,9 @@ def test_rt04_edit_copy(lab):
     )
     vid = m.versions[0].id
     m = rt.configure(m.id, vid, m.revision)
-    m = rt.edit(m.id, m.revision, {"script": Path("examples/accumulate.py").read_text()})
-    assert m.find(vid).status == Status.DRAFT and not m.find(vid).runtime_info
-    m = rt.configure(m.id, vid, m.revision)
+    with pytest.raises(Problem, match="зафиксировано"):
+        rt.edit(m.id, m.revision, {"script": Path("examples/accumulate.py").read_text()})
+    assert rt.engine.read(m.id) == m
     r = rt.start(m.id, vid, m.revision, m.find(vid).runtime_info["confirmation"])
     copy = rt.create(r.definition(), r.find(vid).parameters, r.id)
     assert copy.id != r.id and not copy.locked_at and not copy.versions[0].state
@@ -833,9 +836,8 @@ def test_ydex_unknown_stop(lab):
 
 
 def test_agent_lab(lab):
-    from apps.backend.lab import crossing, simulate
-    from packages.agent.checks import static_check
-    from packages.agent.contracts import Candidate
+    from apps.backend.checks import static_check
+    from apps.backend.lab import Candidate, crossing, simulate
 
     source = """from tradeforge import Mandate
 from decimal import Decimal
@@ -849,10 +851,8 @@ class Cross(Mandate):
             c.state["sent"]=True
 """
     candidate = Candidate(
-        kind="CANDIDATE",
         title="test",
         description="test",
-        message="test",
         source=source,
         parameters={},
     )
@@ -874,14 +874,11 @@ class Cross(Mandate):
 
 
 def test_agent_complex(lab):
-    from apps.backend.lab import accumulation, simulate
-    from packages.agent.contracts import Candidate
+    from apps.backend.lab import Candidate, accumulation, simulate
 
     candidate = Candidate(
-        kind="CANDIDATE",
         title="test",
         description="test",
-        message="test",
         source=Path("examples/accumulate.py").read_text(),
         parameters={},
     )
@@ -897,161 +894,6 @@ def test_agent_complex(lab):
     )
     assert trace[5]["units"] == 90
     assert trace[-1]["units"] == 30
-
-
-def test_agent_dialog(lab, monkeypatch):
-    from functools import partial
-    from time import sleep
-
-    from fastapi.testclient import TestClient
-
-    from packages.agent import model
-    from packages.agent.contracts import Candidate, Clarify, Plan, Route
-    from packages.agent.provider import Settings
-
-    app = create_app()
-    service = app.state.agent
-    service.provider.status = "READY"
-    service.provider.cfg = Settings(enabled=False)
-    service.lab = partial(service.lab, connect=lab[2].connect)
-    app.state.engine.python.connect = lab[2].connect
-    source = Path("examples/accumulate.py").read_text()
-    candidate = Candidate(
-        kind="CANDIDATE",
-        title="DEMO",
-        description="Наращивание",
-        message="test",
-        source=source,
-        parameters={},
-    )
-    stages = []
-    results = iter(
-        [
-            Clarify(
-                kind="CLARIFY",
-                message="Уточните",
-                intent="generate",
-                target="DEMO",
-                missing_fields=["budget", "position_scope"],
-                questions={"budget": "Бюджет?", "position_scope": "Что продать?"},
-            ),
-            Route(kind="ROUTE", message="test", intent="generate", complex=True),
-            Plan(
-                kind="PLAN",
-                message="Локальный стоп",
-                instrument="DEMO",
-                entry="310",
-                actions="Докупка",
-                repetition="0,5% от исполнения",
-                exit_rule="1% ниже максимума закрытий",
-                position_scope="Только свои",
-                parameters={"budget": 10000},
-                subscriptions=["PRICE_UPDATED", "CANDLE_CLOSED"],
-                timers=[],
-                examples=["311,55"],
-            ),
-            candidate.model_copy(update={"source": "class Invalid("}),
-            candidate,
-        ]
-    )
-
-    async def fake(provider, deps, context, history):
-        stages.append(deps.stage)
-        return next(results)
-
-    monkeypatch.setattr(model, "run_stage", fake)
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        body = {
-            "text": "При росте на 0,5% докупай, при стопе продай все",
-            "request_id": str(uuid4()),
-            "account_id": ACCOUNTS[0],
-            "instrument_id": DEMO,
-        }
-        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
-
-        def wait(stage):
-            for _ in range(500):
-                row = client.get(path).json()
-                if row["stage"] == stage:
-                    return row
-                if row["stage"] in ("BLOCKED", "FAILED"):
-                    pytest.fail(str(row))
-                sleep(0.025)
-            pytest.fail(str(row))
-
-        wait("WAITING_INPUT")
-        client.post(
-            path + "/reply",
-            json={
-                "action": "answer",
-                "text": "10 000 на покупку от исполнения, только свои, локальный стоп 1% от часовых закрытий, старт 310, без лимита, один шаг при скачке, выход рыночный",
-                "revision": 1,
-                "request_id": str(uuid4()),
-            },
-        )
-        approved = wait("WAITING_PLAN_APPROVAL")["result"]
-        assert approved["exit_scope"] == "mandate"
-        assert "execution" not in approved["parameters"]
-        assert client.get("/api/v1/mandates").json() == []
-        client.post(
-            path + "/reply", json={"action": "approve", "revision": 2, "request_id": str(uuid4())}
-        )
-        done = wait("DONE")
-        assert stages == ["intake", "intake", "plan", "generate", "fix"]
-        assert done["fixes"] == 1 and done["result"]["object"]["status"] == "READY"
-        assert client.post("/ask", json=body).json() == done
-        cards = client.get("/api/v1/mandates").json()
-        assert len(cards) == 1 and cards[0]["active_version_id"] is None
-        assert cards[0]["versions"][0]["generation_info"]["exit_scope"] == "mandate"
-        assert not app.state.engine.sdk.objects(cards[0]["id"])
-
-
-@pytest.mark.parametrize(("lot_size", "units"), [(1, 1), (10, 20)])
-def test_agent_market_purchase(lab, lot_size, units):
-    from functools import partial
-    from time import sleep
-
-    from fastapi.testclient import TestClient
-    from pydantic_ai.models.test import TestModel
-
-    from packages.agent.provider import Settings
-
-    app = create_app()
-    service = app.state.agent
-    service.provider.status = "READY"
-    service.provider.cfg = Settings(enabled=False)
-    source = Path("tests/fixtures/market_purchase.py").read_text()
-    service.provider.model = TestModel(custom_output_text=source)
-    service.lab = partial(service.lab, connect=lab[2].connect)
-    app.state.engine.python.connect = lab[2].connect
-    adapter = app.state.engine.sdk._adapter
-    adapter._instruments[DEMO] = adapter._instruments[DEMO].model_copy(
-        update={"name": "Яндекс", "ticker": "YDEX", "lot_size": lot_size}
-    )
-    with TestClient(app, headers={"X-Agent-Session": "lab"}) as client:
-        body = {
-            "text": "Сделай поручение на покупку 1 акции Яндекс по рыночной цене"
-            if units == 1
-            else "Купи 20 акций YDEX по рыночной цене",
-            "request_id": str(uuid4()),
-            "account_id": ACCOUNTS[0],
-        }
-        path = "/agent/tasks/" + client.post("/ask", json=body).json()["task_id"]
-        for _ in range(500):
-            row = client.get(path).json()
-            if row["stage"] in ("DONE", "BLOCKED", "FAILED", "WAITING_INPUT"):
-                break
-            sleep(0.025)
-        assert row["stage"] == "DONE", str(row["result"])
-        obj = row["result"]["object"]
-        assert obj["status"] == "READY" and obj["parameters"] == {"lots": units // lot_size}, row
-        assert f"{units} шт." in row["result"]["message"]
-        assert "YDEX" in obj["name"]
-        assert not adapter._orders
-        assert client.post("/ask", json=body).json()["result"]["object"] == obj
-        cards = client.get("/api/v1/mandates").json()
-        assert len(cards) == 1
-        assert cards[0]["script"].strip() == source.strip()
 
 
 def test_protected_script_cannot_sell_existing_position(lab):
@@ -1082,3 +924,217 @@ def test_protected_script_cannot_sell_existing_position(lab):
         r.session.preview_order("SELL", lots=1, order_type="MARKET")
     assert refused.value.code == "INSUFFICIENT_POSITION"
     assert not b._orders
+
+
+def limit_source():
+    from pathlib import Path
+
+    source = Path("tests/fixtures/market_purchase.py").read_text()
+    return "from decimal import Decimal\n" + source.replace(
+        "parameters = {",
+        'parameters = {"limit_price":{"type":"decimal","name":"Лимитная цена","unit":"₽"},',
+    ).replace(
+        'order_type="MARKET"', 'order_type="LIMIT",limit_price=Decimal(c.parameters["limit_price"])'
+    )
+
+
+def test_runtime_enforces_generated_order(lab):
+
+    _b, e, rt = lab
+    body = Definition(
+        executor="python",
+        name="A",
+        description="B",
+        account_id=ACCOUNTS[0],
+        instrument_id=DEMO,
+        instruction="I",
+        algorithm="A",
+        script=limit_source(),
+    )
+    m = rt.create(body, {"lots": 1, "limit_price": "310"})
+    vid = m.versions[0].id
+    e._get(m.id).find(vid).generation_info = {
+        "validation": {"lot_size": 10, "order": {"side": "BUY", "order_type": "LIMIT"}}
+    }
+    card = rt.configure(m.id, vid, m.revision)
+    assert "execution" not in card.find(vid).runtime_info["spec"]
+    rt.start(m.id, vid, card.revision, card.find(vid).runtime_info["confirmation"])
+    run = rt.runs[vid]
+    args = {"side": "BUY", "order_type": "LIMIT", "lots": 1, "limit_price": "310"}
+    run.method = "on_timer"
+    run.n = 1
+    for patch in ({"side": "SELL"}, {"lots": 2}, {"limit_price": "311"}, {}, {}):
+        run.signal_used = False
+        result = run.rpc("place_order", args | patch)
+        if patch:
+            assert result["status"] == "REJECTED" and not e.sdk.objects(m.id)
+    assert result["status"] == "REJECTED"
+    assert len(e.sdk.objects(m.id)) == 1 and run.signals == 1
+
+
+def test_saved_draft_revalidation(lab):
+    from functools import partial
+
+    from fastapi.testclient import TestClient
+
+    app = create_app()
+    simulate = partial(app.state.simulate, connect=lab[2].connect)
+    attempts = []
+
+    def record(candidate, *args, **kwargs):
+        attempts.append(candidate.parameters.copy())
+        return simulate(candidate, *args, **kwargs)
+
+    app.state.simulate = record
+    app.state.engine.python.connect = lab[2].connect
+    with TestClient(app) as client:
+        card = app.state.engine.python.create(
+            Definition(
+                executor="python",
+                name="Limit",
+                description="Test",
+                account_id=ACCOUNTS[0],
+                instrument_id=DEMO,
+                instruction="Limit",
+                algorithm="Limit",
+                script=limit_source(),
+            ),
+            {},
+        )
+        vid = card.versions[0].id
+        app.state.engine._get(card.id).find(vid).generation_info = {
+            "validation": {"lot_size": 10, "order": {"side": "BUY", "order_type": "LIMIT"}}
+        }
+        url = f"/api/v1/mandates/{card.id}"
+        version = url + "/versions/" + str(vid)
+
+        def update(**values):
+            rev = client.get(url).json()["revision"]
+            draft = client.patch(version, json={"revision": rev, "parameters": values}).json()
+            assert draft["versions"][-1]["status"] == "DRAFT"
+            assert not draft["versions"][-1]["runtime_info"]
+            return draft["revision"]
+
+        for values in (
+            {"lots": 1},
+            {"lots": 2, "limit_price": "310.001"},
+            {"lots": 1000, "limit_price": "310"},
+        ):
+            revision = update(**values)
+            assert (
+                client.post(version + "/validate", json={"revision": revision}).status_code == 422
+            )
+            assert not attempts
+        old = None
+        for lots, price in ((1, "310"), (2, "300.05")):
+            if old:
+                new = client.post(
+                    url + "/versions",
+                    json={"revision": card["revision"], "source_version_id": str(vid)},
+                ).json()
+                version = url + "/versions/" + new["versions"][-1]["id"]
+            values = {"lots": lots, "limit_price": price}
+            revision = update(**values)
+            if old:
+                assert (
+                    client.post(
+                        version + "/start", json={"revision": revision, "confirmation": old}
+                    ).status_code
+                    == 409
+                )
+            result = client.post(version + "/validate", json={"revision": revision})
+            assert result.status_code == 200, result.text
+            card = result.json()
+            v = card["versions"][-1]
+            assert v["status"] == "READY" and attempts[-1] == values
+            assert (
+                client.post(version + "/start", json={"revision": card["revision"]}).status_code
+                == 409
+            )
+            assert old != v["runtime_info"]["confirmation"]
+            old = v["runtime_info"]["confirmation"]
+        assert len(attempts) == 2
+        assert not app.state.engine.sdk._adapter._orders
+
+
+@pytest.mark.parametrize(
+    "index,params",
+    [(0, {}), (1, {}), (2, {"price": "250"}), (3, {"level": "310"}), (4, {"stop_price": "240"})],
+)
+def test_sdk_example(lab, index, params):
+    b, e, rt = lab
+    script = (
+        Path(
+            "docs/agent_kb/examples_stops.md" if index == 4 else "docs/agent_kb/examples_orders.md"
+        )
+        .read_text()
+        .split("```python")[1 if index == 4 else index + 1]
+        .split("```")[0]
+        .strip()
+    )
+    r = launch(rt, params=params, script=script)
+    if index == 3:
+        price(r, 309)
+    else:
+        r.tick()
+    if index in (0, 1, 3):
+        (order,) = e.sdk.objects(r.m.id)
+        assert order.lots == {0: 5, 1: 3, 3: 1}[index]
+        assert order.side == ("SELL" if index == 1 else "BUY")
+        b.fill(order.order_id, order.lots, 309)
+    for _ in range(10 if index == 2 else 1):
+        b.advance(b.now() + timedelta(seconds=60 if index == 2 else 1))
+        r.tick()
+    r.tick()
+    objects = e.sdk.objects(r.m.id)
+    print(index + 1, r.v.status, [(x.status, x.lots) for x in objects])
+    assert len(objects) == 1
+    assert objects[0].status == ["FILLED", "FILLED", "CANCELLED", "FILLED", "ACTIVE"][index]
+    assert r.v.status == (Status.RUNNING if index == 4 else Status.COMPLETED)
+
+
+def test_handler_details(lab):
+    from apps.backend.draft_api import view
+
+    _, e, rt = lab
+    script = """class Broken(Mandate):
+    parameters={}
+    state={}
+    timers=[{"name":"once","seconds":0,"once":True}]
+    def on_timer(self,context,event):
+        self.fail(context)
+    def fail(self,context):
+        raise ValueError("Bearer secret-test " + context.account["id"] + " problem" * 100)
+"""
+    r = launch(rt, script=script)
+    r.tick()
+    assert r.v.status == Status.FAILED
+    row = view(r.m, r.v)["last_run"]
+    assert row["error_type"] == "ValueError" and row["line"] == 8 and row["handler"] == "on_timer"
+    assert row["code_excerpt"] and "secret-test" not in str(row) and ACCOUNTS[0] not in str(row)
+    assert len(row["error_message"]) <= 500
+    assert e.db.events[-1].error_message == row["error_message"]
+
+
+def test_handler_rejected_sdk(lab):
+    from apps.backend.draft_api import dispatch
+
+    _, engine, rt = lab
+    script = """class Rejected(Mandate):
+    parameters={}
+    state={}
+    timers=[{"name":"send","seconds":0,"once":True}]
+    def on_timer(self,c,event):
+        reply=c.sdk.place_order(side="BUY",lots=0,order_type="MARKET")
+        if reply.get("error"):
+            raise ValueError(reply["error"])
+"""
+    run = launch(rt, script=script)
+    run.tick()
+    assert run.v.status == Status.FAILED
+    result = dispatch(engine, run.m.account_id, False, "get_mandate", {"mandate_id": run.m.id})
+    details = result["last_run"]
+    assert details["line"] == 8
+    assert details["sdk_response"]["status"] == "REJECTED"
+    assert details["sdk_response"]["error"] == details["error_message"]
+    assert not engine.sdk.objects(run.m.id)

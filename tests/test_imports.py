@@ -10,6 +10,11 @@ RULES = {
     "apps/frontend": ("apps.backend", "backend", "packages", "mandate_engine", *BROKERS),
     "apps/backend": ("apps.frontend", *BROKERS),
     "packages": ("apps", "fastapi", "streamlit", *BROKERS),
+    "packages/agent": (
+        "packages.trading_sdk",
+        "packages.mandate_engine",
+        "packages.mandate_runtime",
+    ),
     "packages/domain": (
         "packages.trading_sdk",
         "packages.agent",
@@ -54,6 +59,7 @@ def test_boundaries(folder):
     [
         ("packages/trading_sdk/service.py", "from adapters import mock"),
         ("packages/agent/core.py", "import adapters.mock as broker"),
+        ("packages/agent/core.py", "from packages.trading_sdk import TradingSDK"),
         ("apps/frontend/main.py", "from ..backend import routes"),
         ("apps/frontend/main.py", "import apps.backend.main"),
         ("apps/backend/routes.py", "from adapters.mock import MockAdapter"),

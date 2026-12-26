@@ -44,6 +44,8 @@ class Engine:
         before = None if operation in ("create", "copy", "new_version") else v.status
         if status:
             v.status = status
+            if status != Status.DRAFT:
+                m.definition_fixed = True
         self.db.events.append(
             Event(
                 operation=operation,
@@ -138,36 +140,42 @@ class Engine:
         with self.db.lock:
             m = self._get(mid)
             self._guard(m, revision)
-            if m.locked_at:
+            if not m.preparing:
                 raise Problem("MANDATE_LOCKED", "Определение зафиксировано. Создайте копию.")
             definition = Definition(**(m.definition().model_dump() | patch))
             definition.check_schema()
-            instrument = self.sdk.get_instrument(definition.instrument_id)
-            m.ticker = instrument.ticker
+            if definition.instrument_id or m.instrument_id or m.executor != "python":
+                m.ticker = self.sdk.get_instrument(definition.instrument_id).ticker
+            self._touch(m)
             for key in Definition.model_fields:
                 setattr(m, key, getattr(definition, key))
             for v in m.versions:
                 v.issues = m.issues(v.parameters, True)
                 self._record(m, v, "edit", status=Status.DRAFT)
-            self._touch(m)
             return self.read(mid)
 
-    def new_version(self, mid, vid, revision):
+    def new_version(self, mid, vid, revision, *, actor="user"):
         with self.db.lock:
             m = self._get(mid)
             self._guard(m, revision)
-            parent = m.find(vid)
+            m.find(vid)
+            if any(v.status == Status.DRAFT for v in m.versions):
+                return self.read(mid)
+            parent = m.versions[-1]
             v = MandateVersion(
                 mandate_id=mid,
                 version=len(m.versions) + 1,
-                parent_version_id=vid,
+                parent_version_id=parent.id,
                 parameters=parent.parameters.copy(),
                 change_description=f"Копия v{parent.version}",
                 issues=parent.issues.copy(),
+                generation_info={"validation": parent.generation_info["validation"]}
+                if "validation" in parent.generation_info
+                else {},
             )
             m.versions.append(v)
             self._touch(m)
-            self._record(m, v, "new_version")
+            self._record(m, v, "new_version", actor=actor)
             return self.read(mid)
 
     def configure(self, mid, vid, revision, parameters=None):
@@ -178,7 +186,7 @@ class Engine:
             validate = parameters is None
             if validate and v.status != Status.DRAFT:
                 raise Problem("INVALID_TRANSITION", "Проверить можно только черновик")
-            if v.status not in (Status.DRAFT, Status.READY):
+            if v.status != Status.DRAFT:
                 raise Problem("VERSION_IMMUTABLE", "Конфигурация уже использована")
             try:
                 if validate:

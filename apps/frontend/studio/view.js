@@ -154,7 +154,7 @@ const time = (s, x, date = false) =>
 const dot = (status) => `<span class="dot ${status}"></span>`;
 const tag = (v, selected = false) =>
   `<span class="tag ${v.status} ${selected ? "selected" : ""}">${dot(v.status)}v${v.version} · ${statuses[v.status]}</span>`;
-const title = (m) => esc(m.ticker + " · " + m.name + " · " + m.id.slice(0, 8));
+const title = (m) => esc(m.ticker + " · " + m.name + " · " + m.id);
 const details = (obj) =>
   `<details><summary>Технические детали</summary><pre>${esc(JSON.stringify(obj, null, 2))}</pre></details>`;
 function tree(s) {
@@ -186,7 +186,7 @@ function tree(s) {
                return (
                  `<div class="node ${s.mid === m.id ? "picked" : ""}">
  ${ib("expand", expanded ? "down" : "right", expanded ? "Свернуть версии" : "Показать версии")}
- ${btn("open", `<b>${dot(v.status)}${esc(m.ticker)} ${active(m) ? "<small>v" + v.version + "</small>" : ""}</b><span>${esc(m.name)}</span>`, "parent", `data-mid="${m.id}" title="${title(m)}"`)}
+ ${btn("open", `<b>${dot(v.status)}${esc(m.ticker)} ${active(m) ? "<small>v" + v.version + "</small>" : ""}</b><span>${m.executor === "python" && !m.script ? esc(m.id.slice(0, 8)) + " · " : ""}${esc(m.name)}</span>`, "parent", `data-mid="${m.id}" title="${title(m)}"`)}
  </div>` +
                  (expanded
                    ? `<div class="branches">${[...m.versions]
@@ -268,9 +268,18 @@ function comparison(m, left, right) {
     })
     .join("")}</div>`;
 }
+function diagnostics(m, v) {
+  const failure = v.runtime_info?.failure;
+  const check = m.check;
+  const alert = failure ? `<div class="error"><b>Ошибка исполнения · ${esc(failure.handler)}${failure.line ? ", строка " + esc(failure.line) : ""}</b><p>${esc(failure.error_type)} · ${esc(failure.error_message)}</p>${failure.code_excerpt ? `<pre>${esc(failure.code_excerpt)}</pre>` : ""}${failure.sdk_response ? `<p>SDK · ${esc(failure.sdk_response.status)} · ${esc(failure.sdk_response.error)}</p>` : ""}</div>` : "";
+  if (!check) return alert;
+  return alert + `<details data-check="${esc(m.id)}-${esc(m.revision)}" ${check.ok ? "" : "open"}><summary>Проверка кода · ошибок ${esc(check.errors)} · предупреждений ${esc(check.warnings)}</summary>
+    ${check.items.map((item) => `<p class="${item.level === "error" ? "error" : "muted"}"><b>${esc(item.rule)} · строка ${esc(item.line)}</b> · ${esc(item.message)} ${esc(item.hint)}</p>`).join("")}</details>`;
+}
+
 function content(s, c) {
   const { m, t, v } = c;
-  if (t.section === "Код") return code(m.script);
+  if (t.section === "Код") return diagnostics(m,v) + code(m.script);
   if (t.section === "Состояние")
     return !v.started_at
       ? "Состояние появится после запуска версии."
@@ -278,7 +287,7 @@ function content(s, c) {
           facts(v.state, s.settings.labels);
   if (t.section === "Версии") {
     const pair = t.pair.map((id) => version(m, id));
-    return `<div class="row"><b>История версий</b><i></i>${btn("new", "Создать версию", "box write")}</div>
+    return `<div class="row"><b>История версий</b><i></i>${btn("history", "Ревизии", "box")}${btn("new", "Создать версию", "box write")}</div>
  <p class="muted">Отметьте две версии для сравнения</p>${[...m.versions]
    .reverse()
    .map(
@@ -314,7 +323,7 @@ function facts(obj, labels) {
 }
 function field(p, b, read) {
   const x = b.fields[p.key] ?? "",
-    attr = `data-field="${esc(p.key)}" aria-label="${esc(p.name)}" ${read ? "disabled" : ""}`;
+    attr = `data-field="${esc(p.key)}" aria-label="${esc(p.name)}" ${p.required ? 'aria-required="true" placeholder="Заполните"' : ""} ${read ? "disabled" : ""}`;
   if (p.type === "enum" || p.type === "boolean") {
     const items =
       p.type === "boolean"
@@ -349,7 +358,15 @@ function parameters(s, c) {
     })
     .join("");
   const header = `<div class="paramHead"><span>Параметр</span>${base ? `<span>v${base.version} · ${active(m)?.id === base.id ? "Активная" : statuses[base.status]}</span>` : ""}<span>v${v.version} · ${statuses[v.status]}</span></div>`;
-  return `<div class="scroll fields" id="fields">${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
+  const missing = m.parameter_schema.filter((p) => p.required && !String(b.fields[p.key] ?? "").trim());
+  const hint = v.status === "READY" ? "Версия доступна только для чтения. Запуск требует подтверждения." : !read && v.generation_info?.validation
+    ? missing.length
+      ? "Заполните обязательные поля перед проверкой. Черновик можно сохранить сейчас."
+      : b.dirty || v.status === "DRAFT"
+        ? "При проверке версия пройдёт симуляцию с текущими значениями."
+        : "Проверка пройдена. Запуск требует подтверждения."
+    : "";
+  return `<div class="scroll fields" id="fields">${hint ? `<p class="muted">${hint}</p>` : ""}${header}${rows || "Нет объявленных параметров"}${base && count ? `<p class="muted">${count === 1 ? "Изменён 1 параметр" : "Изменено параметров · " + count}</p>` : ""}
  ${
    m.executor === "python"
      ? `<h3>Python · ${esc(statuses[v.status])}</h3>
@@ -358,7 +375,7 @@ function parameters(s, c) {
  <pre>${esc(JSON.stringify({ Состояние: v.state, Таймеры: v.runtime_info.timers || v.runtime_info.spec?.timers, Расписание: v.runtime_info.spec?.schedules, Подписки: v.runtime_info.spec?.subscriptions || m.subscription_schema }, null, 2))}</pre>`
      : ""
  }
- ${observation(s, v)}${v.execution?.preview && !b.dirty && editable(v) ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason] || v.finish_reason || "")} · ${time(s, v.finished_at, true)}</p>` : ""}
+ ${diagnostics(m,v)}${observation(s, v)}${v.execution?.preview && !b.dirty && v.status === "READY" ? summaryBuy(v.execution.preview) : ""}${v.message ? esc(v.message) : ""}${v.finished_at ? `<p>${esc(reasons[v.finish_reason] || v.finish_reason || "")} · ${time(s, v.finished_at, true)}</p>` : ""}
  ${b.dirty && b.revision !== m.revision ? btn("stale", "Данные изменились. Сравнить", "box") : ""}</div><div class="commands">${actions(c)}</div>`;
 }
 function actions({ m, v, b, a }) {
@@ -389,12 +406,12 @@ function actions({ m, v, b, a }) {
   }
   if (v.observing && v.execution?.uncertain) return btn("reconcile", "Повторить сверку", "box write");
 
-  if (editable(v)) {
-    const check = b.dirty || v.status === "DRAFT";
+  if (editable(v) || v.status === "READY") {
+    const check = editable(v);
     if (!check && m.template_id && v.blocked_reason) return esc(v.blocked_reason);
     if (!check && a && m.template_id) return "Дождитесь исполнения или отмены заявки";
     return (
-      (b.dirty ? btn("save", "Сохранить", "box write") : "") +
+      (check && b.dirty ? btn("save", "Сохранить", "box write") : "") +
       btn(
         check ? "validate" : "start",
         check ? "Проверить версию" : a ? "Перевести в работу" : "Запустить",
@@ -431,7 +448,7 @@ function journal(s, { m, t, v }) {
    .map((e) =>
      btn(
        "event",
-       `<time>${time(s, e.timestamp)}</time><span>v${version(m, e.version_id)?.version || "—"}</span><span>${esc(operations[e.operation] || e.operation)}</span><span>${esc(reasons[e.reason] || e.reason || statuses[e.after] || e.result)}</span>`,
+       `<time>${time(s, e.timestamp)}</time><span>v${version(m, e.version_id)?.version || "—"}</span><span>${esc(operations[e.operation] || e.operation)}</span><span>${esc(e.error_message ? [e.handler, e.line, e.error_message].filter(Boolean).join(" · ") : reasons[e.reason] || e.reason || statuses[e.after] || e.result)}</span>`,
        "event",
        `data-id="${e.id}"`,
      ),

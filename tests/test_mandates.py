@@ -139,6 +139,8 @@ def test_types(api):
     schema.append({"key": "e", "name": "e", "type": "enum", "options": ["A", "B"]})
     m = ready(api, parameter_schema=schema, parameters={"i": 0, "b": False, "e": "B"})
     assert m["versions"][0]["parameters"] == {"i": 0, "b": False, "d": "1.20", "e": "B"}
+    command(api, m, "", expected=409, parameters={"i": 5})
+    m = clone(api, m)
     for bad in [{"i": False}, {"e": "C"}, {"b": 1}]:
         command(api, m, "", expected=422, parameters=bad)
     for invalid in [[STEP, STEP], [STEP | {"default": "25"}]]:
@@ -168,7 +170,7 @@ def test_switch(api):
         "next_buy": "311.55",
         "stop_level": "306.90",
     }
-    m = command(api, clone(api, m), "validate")
+    m = clone(api, m)
     m = command(api, m, "", parameters={"step": "0.3", "stop": "1.5"})
     assert m["versions"][1]["status"] == "DRAFT"
     command(api, m, "start", expected=409)
@@ -318,9 +320,10 @@ def test_stop(api, monkeypatch):
 
 def test_first_failure(api, monkeypatch):
     m = ready(api)
-    m = api.patch(url(m), json={"revision": m["revision"], "script": "edited"}).json()
-    assert m["versions"][0]["status"] == "DRAFT"
-    m = command(api, m, "validate")
+    assert (
+        api.patch(url(m), json={"revision": m["revision"], "script": "edited"}).status_code == 409
+    )
+    assert api.get(url(m)).json() == m
 
     def unavailable(*args):
         raise RuntimeError
@@ -330,7 +333,8 @@ def test_first_failure(api, monkeypatch):
     m = api.get(url(m)).json()
     assert not m["locked_at"] and m["versions"][0]["status"] == "READY"
     changed = api.patch(url(m), json={"revision": m["revision"], "parameter_schema": []}).json()
-    assert "step" in changed["versions"][0]["issues"]
+    assert changed["code"] == "MANDATE_LOCKED"
+    assert api.get(url(m)).json() == m
 
 
 @pytest.mark.parametrize("terminal", ["COMPLETED", "FAILED", "CANCELLED"])
@@ -378,8 +382,9 @@ def test_snapshot_and_older_parent(api):
     ).json()
     m = command(api, m, "validate")
     m = command(api, m, "replace", **owner(m))
-    assert m["versions"][2]["changes"][0]["previous"] == "1"
-    assert m["versions"][2]["state"]["next_buy"] == "402.00"
+    assert m["versions"][2]["parent_version_id"] == m["versions"][1]["id"]
+    assert m["versions"][2]["changes"] == []
+    assert m["versions"][2]["state"]["next_buy"] == "404.00"
 
 
 def test_sdk_22_engine_switch_and_stop():
@@ -418,3 +423,43 @@ def test_sdk_22_engine_switch_and_stop():
     for path, methods in api.get("/openapi.json").json()["paths"].items():
         if "order" in path:
             assert set(methods) == ({"post"} if path.endswith("/reconcile") else {"get"})
+
+
+def test_empty_python_draft(api):
+    from pathlib import Path
+
+    fields = {key: DATA[key] for key in ("account_id", "instrument_id", "name")}
+    fields["executor"] = "python"
+    response = api.post(BASE, json=fields)
+    assert response.status_code == 201, response.text
+    m = response.json()
+    assert m["description"] == m["name"] and m["script"] == ""
+    assert m["versions"][0]["status"] == "DRAFT"
+    error = command(api, m, "validate", expected=422)
+    assert error["code"] == "INVALID_DEFINITION" and "script" in error["details"]
+    command(api, m, "start", expected=409)
+    bad = api.patch(url(m), json={"revision": m["revision"], "script": "pass"})
+    assert bad.status_code == 200
+    m = api.get(url(m)).json()
+    assert m["script"] == "pass" and m["versions"][0]["status"] == "DRAFT"
+    command(api, m, "validate", expected=422)
+    command(api, m, "start", expected=409)
+    patch = {"revision": m["revision"], "script": Path("examples/accumulate.py").read_text()}
+    edited = api.patch(url(m), json=patch)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["parameter_schema"]
+
+
+def test_blank_python_source_drops_template_schemas(api):
+    m = create(api, executor="python", description="", script="  ", parameters={})
+    assert not m["parameter_schema"] and not m["state_schema"] and not m["subscription_schema"]
+    assert m["versions"][0]["parameters"] == {}
+
+
+def test_incomplete_source_is_preserved(api):
+    source = "class Набросок(  " + chr(10)
+    m = create(api, executor="python", script=source, parameters={})
+    assert api.get(url(m)).json()["script"] == source
+    assert not m["parameter_schema"]
+    command(api, m, "validate", expected=422)
+    command(api, m, "start", expected=409)

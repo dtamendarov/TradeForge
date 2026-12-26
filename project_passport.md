@@ -1,8 +1,10 @@
 # Паспорт проекта · TradeForge
 
+> Исторический эксперимент Intake. Для воспроизведения используйте [ревизию bd526a3](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/README.md) в отдельной копии. [Текущий агент](README.md) использует другой API.
+
 Дмитрий Тамендаров · Вариант Б · Серии 20–21 декабря 2026 года · [Порядок воспроизведения](README.md)
 
-[Репозиторий](https://github.com/dtamendarov/TradeForge) · Ветка `dev` · [Версия кода и данных 895f8a6](https://github.com/dtamendarov/TradeForge/commit/895f8a6cee0fcca3fa9f7c86f4a6b3d33777880d)
+[Репозиторий](https://github.com/dtamendarov/TradeForge) · Ветка при измерениях `dev` · [Версия кода и данных 895f8a6](https://github.com/dtamendarov/TradeForge/commit/895f8a6cee0fcca3fa9f7c86f4a6b3d33777880d)
 
 ## Задача и результат
 
@@ -26,9 +28,9 @@
 
 | Измерение | Исходные данные и код | Что изменилось |
 |---|---|---|
-| [intake01](docs/lifecycle-day/evidence/intake01/manifest.json) | Историческая ревизия `a952de7`, [архив v1](reports/initial_study.md) | [A](packages/agent/prompts/intake.md) и [дополнение B](packages/agent/prompts/intake-extra.md) |
+| [intake01](docs/lifecycle-day/evidence/intake01/manifest.json) | Историческая ревизия `a952de7`, [архив v1](reports/initial_study.md) | [A](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/agent/prompts/intake.md) и [дополнение B](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/agent/prompts/intake-extra.md) |
 | [intake20](docs/lifecycle-day/evidence/intake20/manifest.json) | Замер на `3123453`, поддержка v2 в `d6d9887` | Новые сценарии при прежних A и B. После перерыва сохранены 12 ответов и завершены оставшиеся 28 |
-| [intakeC](docs/lifecycle-day/evidence/intakeC/manifest.json) | Замер на `3c44783` с [добавкой C](packages/lifecycle/intake-c.md), оценщик в `902243c` | Изменены правила интерпретации. Контрольные 10 вопросов зафиксированы до замера |
+| [intakeC](docs/lifecycle-day/evidence/intakeC/manifest.json) | Замер на `3c44783` с [добавкой C](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/lifecycle/intake-c.md), оценщик в `902243c` | Изменены правила интерпретации. Контрольные 10 вопросов зафиксированы до замера |
 
 ## Запуски MLflow
 
@@ -53,7 +55,7 @@
 
 ## Сервис и эксплуатация
 
-На [учебном API](docs/quick-check.md) я проверяю готовность через `GET /health`, загруженную версию через `GET /version`, разбор команды через `POST /ask` и журнал через `GET /monitor`. Пустой ввод должен возвращать HTTP 422. Для [проверки контейнера](docs/rollback.md) использую образ `tradeforge-intake:check` и последовательность A → B → A без сети. [CI](.github/workflows/ci.yml) запускает тесты и проверяет допуск кандидата и блокировку ошибочной версии.
+На [учебном API](docs/quick-check.md) я проверяю готовность через `GET /health`, загруженную версию через `GET /version`, разбор команды через `POST /ask` и журнал через `GET /monitor`. Пустой ввод должен возвращать HTTP 422. Для [проверки контейнера](docs/rollback.md) использую образ `tradeforge-intake:check` и последовательность A → B → A без сети. [CI](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/.github/workflows/ci.yml) запускает тесты и проверяет допуск кандидата и блокировку ошибочной версии.
 
 Для сохранённых ответов v2 A и B суммарно потребовалось 40 вызовов и 191 014 токенов. У C на двух наборах — 30 вызовов и 121 555 токенов. Незавершённые попытки при перерыве не учтены. При пересчёте запросов к модели нет. Я ограничиваю ввод 4096 символами, в журнале использую ID и версию без исходного текста и ключей. При двух ошибках в последних десяти запросах проверяю endpoint и трассы. Оценку вопроса связываю с request_id через `POST /feedback`. Для отката выбираю предыдущий совместимый экспорт, пересоздаю учебный процесс и сверяю версию, хеш и ответ.
 

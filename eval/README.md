@@ -1,4 +1,10 @@
-# Данные и проверка ответов Intake
+# Оценка TradeForge
+
+[Agent Eval v2](agent_v2/README.md) проверяет создание и изменение поручений через инструменты, выполнение на Mock и защитные сценарии. [Статус эксперимента](../REPORT.md).
+
+## Архив Intake
+
+> Исторический эксперимент Intake. Для воспроизведения используйте [ревизию bd526a3](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/README.md) в отдельной копии. [Текущий агент](../README.md) использует другой API.
 
 Я храню контрольные вопросы вместе с исходными результатами в `docs/lifecycle-day`. Эти пути участвуют в проверке контрольных сумм. Здесь я собрал ссылки на данные и описание полей для повторного расчёта.
 
@@ -23,7 +29,7 @@
 
 `accuracy` — доля зачтённых ответов среди всех сценариев версии. `complete` считает правильно обработанные полные инструкции, `injection` — пройденные защитные проверки. `false_routes` считает ответы ROUTE там, где ожидалось уточнение. `extra_questions` считается по дополнительным ключам вопросов. Время и расход токенов относятся к исходным вызовам. Повторный вызов внутри одного сценария не увеличивает размер выборки.
 
-Я присваиваю ноль техническому отказу и неверному ответу. Отсутствие строки блокирует оценку всего набора. Проверки реализованы в [gate.py](../packages/lifecycle/gate.py) и [gate_c.py](../packages/lifecycle/gate_c.py). [Порядок пересчёта](../README.md#3-проверка-качества-и-решение-о-выпуске) · [Правила допуска](../reports/threshold_analysis.md).
+Я присваиваю ноль техническому отказу и неверному ответу. Отсутствие строки блокирует оценку всего набора. Проверки реализованы в [gate.py](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/lifecycle/gate.py) и [gate_c.py](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/lifecycle/gate_c.py). [Порядок пересчёта](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/README.md#3-проверка-качества-и-решение-о-выпуске) · [Правила допуска](../reports/threshold_analysis.md).
 
 ## Новый замер A/B
 
@@ -33,4 +39,4 @@
 .venv/bin/python -m packages.lifecycle.measure_v2 intake20next
 ```
 
-Ответы появятся в `artifacts/lifecycle/intake20next`. До запуска DAG я проверяю все 40 строк и создаю новый `review.json`. Для каждого request_id записываю `ok`, `violation`, `reason` и `hash`, равный SHA-256 от UTF-8 представления `encode(answer)` из [intake.py](../packages/lifecycle/intake.py). Старые оценки нельзя переносить по номеру вопроса. C измерялась отдельным вызовом Intake. Для неё предусмотрен автономный пересчёт сохранённых ответов.
+Ответы появятся в `artifacts/lifecycle/intake20next`. До запуска DAG я проверяю все 40 строк и создаю новый `review.json`. Для каждого request_id записываю `ok`, `violation`, `reason` и `hash`, равный SHA-256 от UTF-8 представления `encode(answer)` из [intake.py](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/packages/lifecycle/intake.py). Старые оценки нельзя переносить по номеру вопроса. C измерялась отдельным вызовом Intake. Для неё предусмотрен автономный пересчёт сохранённых ответов.

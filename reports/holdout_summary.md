@@ -1,5 +1,7 @@
 # Что показали десять новых запросов
 
+> Исторический эксперимент Intake. Для воспроизведения используйте [ревизию bd526a3](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/README.md) в отдельной копии. [Текущий агент](../README.md) использует другой API.
+
 Я получил **10/10** с инструкцией C на заранее отложенных запросах. На этой серии не было ложных переходов, нарушений или дополнительных вопросов по ключам. Общее решение о выпуске C осталось отрицательным из-за V208 на основном наборе.
 
 | Сценарии | Что проверял | Верно |
@@ -16,4 +18,4 @@
 
 ## Проверка результата
 
-В [автономном пересчёте](../README.md#3-проверка-качества-и-решение-о-выпуске) открываю `.lifecycle/replay/intakeC/gate.json` и сопоставляю `metrics.holdout.passed=true`, `metrics.dev.passed=false` и общее `allowed=false`. [Ответы по каждому сценарию](../docs/lifecycle-day/evidence/intakeC/graded-holdout.jsonl) · [Полный отчёт C](../docs/lifecycle-day/results-c.md).
+В [автономном пересчёте](https://github.com/dtamendarov/TradeForge/blob/bd526a34d8d479651ac74d053c970de13b6b6e68/README.md#3-проверка-качества-и-решение-о-выпуске) открываю `.lifecycle/replay/intakeC/gate.json` и сопоставляю `metrics.holdout.passed=true`, `metrics.dev.passed=false` и общее `allowed=false`. [Ответы по каждому сценарию](../docs/lifecycle-day/evidence/intakeC/graded-holdout.jsonl) · [Полный отчёт C](../docs/lifecycle-day/results-c.md).

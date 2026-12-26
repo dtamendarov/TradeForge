@@ -175,6 +175,13 @@ def test_agent(page):
     click(page, "Заменить v1 на v2")
     expect(page.locator(".headline")).to_contain_text("v2 · В работе")
     demo(page)
+    running = httpx.get(url).json()
+    send(page)
+    expect(page.locator("article.assistant").last).to_be_visible()
+    expect(page.locator(".apply")).to_have_count(0)
+    assert httpx.get(url).json() == running
+    click(page, "Создать версию")
+    expect(page.locator(".headline")).to_contain_text("v3 · Черновик")
     before = httpx.get(url).json()
     send(page)
     click(page, "Отклонить")
@@ -319,9 +326,11 @@ def test_retry_existing_candidate(page):
         {"source": source, "template": TEMPLATE},
     )
     demo(sandbox)
+    click(sandbox, "Создать версию")
+    expect(sandbox.locator(".headline")).to_contain_text("v3 · Черновик")
     send(sandbox)
     click(sandbox, "Отклонить")
-    assert sandbox.evaluate("window.calls") == []
+    assert sandbox.evaluate("window.calls") == [["versions", "v2"]]
     send(sandbox)
     click(sandbox, "Применить к черновику")
     expect(sandbox.locator("#chat")).to_contain_text("v3")
